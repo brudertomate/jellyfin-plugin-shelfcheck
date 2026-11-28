@@ -4,6 +4,7 @@ using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ShelfCheck;
@@ -20,7 +21,11 @@ public sealed class Plugin(IApplicationPaths paths, IXmlSerializer serializer)
 
 public sealed class Services : IPluginServiceRegistrator
 {
-    public void RegisterServices(IServiceCollection services, IServerApplicationHost host) =>
+    public void RegisterServices(IServiceCollection services, IServerApplicationHost host)
+    {
         services.AddSingleton<ReportStore>().AddSingleton<ScanControl>().AddSingleton<DateRunStore>().AddSingleton<DateSync>()
-            .AddSingleton<FindingActions>().AddSingleton<PosterFallback>().AddSingleton<PlaceholderIndex>();
+            .AddSingleton<FindingActions>().AddSingleton<PosterFallback>().AddSingleton<PlaceholderIndex>()
+            .AddSingleton<HomeOrderStore>().AddScoped<HomeOrderFilter>();
+        services.Configure<MvcOptions>(options => options.Filters.AddService<HomeOrderFilter>());
+    }
 }

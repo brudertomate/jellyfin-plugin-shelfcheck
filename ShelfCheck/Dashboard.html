@@ -24,6 +24,15 @@
     #shelfCheckPage progress { width:100%;height:6px;accent-color:#00a4dc; }
     #shelfCheckPage [data-library-group] { margin:.8em 0; }
     #shelfCheckPage .sc-library-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.7em;padding:.7em 0; }
+    #shelfCheckPage .sc-order-layout { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1em; }
+    #shelfCheckPage .sc-order-layout .sc-card { margin:0; }
+    #shelfCheckPage .sc-order-layout h3 { margin-top:0; }
+    #shelfCheckPage .sc-order-list { list-style:none;margin:1em 0;padding:0; }
+    #shelfCheckPage .sc-order-list li { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.35em;padding:.55em 0;border-top:1px solid #ffffff26;overflow-wrap:anywhere; }
+    #shelfCheckPage .sc-order-list button { margin:.1em; }
+    #shelfCheckPage .sc-order-list [draggable=true] { cursor:grab; }
+    #shelfCheckPage .sc-order-list .sc-order-drop { border-top-color:#00a4dc; }
+    @media(max-width:900px) { #shelfCheckPage .sc-order-layout { grid-template-columns:1fr; } }
     #shelfCheckPage dialog { color:inherit;background:#202020;border:1px solid #ffffff40;border-radius:12px;max-width:800px;width:85%;padding:1.5em; }
     #shelfCheckPage dialog::backdrop { background:#000a; }
     @media(max-width:600px) { #shelfCheckPage .content-primary {padding:1em;} #shelfCheckPage .sc-card {padding:.8em;} }
@@ -41,6 +50,7 @@
     <nav aria-label="ShelfCheck" style="display:flex;gap:.5em;flex-wrap:wrap;margin-bottom:1.5em">
       <button is="emby-button" class="raised button-submit" data-pane="files" aria-pressed="true">Dateibestand</button>
       <button is="emby-button" class="raised" data-pane="dates" aria-pressed="false">Datumsabgleich</button>
+      <button is="emby-button" class="raised" data-pane="order" aria-pressed="false">Startseiten-Reihenfolge</button>
     </nav>
     <section data-panel="files">
     <p>Prüft lokale Videos, NFO-Dateien, Titelposter und Staffelordner deiner Bibliotheken. NFO-Inhalte werden nicht gelesen.</p>
@@ -175,6 +185,33 @@
         <button is="emby-button" class="raised" data-date="back">Zurück</button>
         <button is="emby-button" class="raised" data-date="next">Weiter</button>
       </section>
+    </section>
+    <section data-panel="order" hidden>
+      <h2>Kürzlich hinzugefügt</h2>
+      <p>Lege die ersten Serien einer Startseitenreihe fest. Weitere Serien folgen in der üblichen Jellyfin-Reihenfolge.</p>
+      <label>Serienbibliothek <select is="emby-select" data-order="library" style="width:100%"></select></label>
+      <p role="alert" data-order="error"></p>
+      <p role="status" data-order="status"></p>
+      <div data-order="editor" hidden>
+        <p><label><input type="checkbox" data-order="enabled"> Feste Reihenfolge für diese Bibliothek aktivieren</label></p>
+        <p><button is="emby-button" class="raised button-submit" data-order="save" disabled>Reihenfolge speichern</button></p>
+        <div class="sc-order-layout">
+          <section class="sc-card">
+            <h3>Vorschau der festen Reihenfolge</h3>
+            <p class="sc-path">Ziehen oder mit den Pfeilen verschieben.</p>
+            <p data-order="empty">Noch keine Serien ausgewählt.</p>
+            <ol class="sc-order-list" data-order="selected"></ol>
+          </section>
+          <section class="sc-card">
+            <h3>Serien hinzufügen</h3>
+            <label>Serientitel suchen <input is="emby-input" type="search" data-order="search" style="width:100%"></label>
+            <ul class="sc-order-list" data-order="candidates"></ul>
+            <p data-order="range"></p>
+            <button is="emby-button" class="raised" data-order="back">Zurück</button>
+            <button is="emby-button" class="raised" data-order="next">Weiter</button>
+          </section>
+        </div>
+      </div>
     </section>
   </div></div>
   <script>
@@ -662,6 +699,214 @@
     page.addEventListener('shelfcheckpane', () => { if (panel.hidden) hide(); else show(); });
     for (const event of ['viewshow', 'pageshow']) page.addEventListener(event, show);
     for (const event of ['viewhide', 'pagehide']) page.addEventListener(event, hide);
+  })();
+  (function () {
+    const pages = document.querySelectorAll('#shelfCheckPage'), page = pages[pages.length - 1];
+    const panel = page.querySelector('[data-panel=order]');
+    const ui = name => panel.querySelector('[data-order=' + name + ']');
+    const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/HomeOrder' + path, params);
+    let library, selected = [], candidates = [], saved = '', offset = 0, pageSize = 30, maxSeries = 0;
+    let ready = false, loadingLibraries = false, busy = false, hasMore = false, loadingCandidates = false;
+    let selectionRequest = 0, searchRequest = 0, typing, dragged;
+    const snapshot = () => JSON.stringify({ Enabled: ui('enabled').checked, SeriesIds: selected.map(item => item.Id) });
+    const dirty = () => saved !== snapshot();
+    const title = item => item.Name + (item.Year ? ' (' + item.Year + ')' : '');
+
+    function control(text, label, handler) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'raised emby-button';
+      button.textContent = text;
+      button.setAttribute('aria-label', label);
+      button.onclick = handler;
+      return button;
+    }
+
+    function renderControls() {
+      ui('save').disabled = busy || !dirty();
+      ui('library').disabled = busy;
+      ui('enabled').disabled = busy;
+      ui('back').disabled = loadingCandidates || !offset;
+      ui('next').disabled = loadingCandidates || !hasMore;
+    }
+
+    function render() {
+      ui('empty').hidden = selected.length > 0;
+      ui('selected').replaceChildren(...selected.map((item, index) => {
+        const row = document.createElement('li'), label = document.createElement('span'), actions = document.createElement('span');
+        row.draggable = !busy;
+        label.textContent = (index + 1) + '. ' + title(item);
+        const moveUp = control('↑', title(item) + ' nach oben', () => move(index, index - 1, 'up'));
+        const moveDown = control('↓', title(item) + ' nach unten', () => move(index, index + 1, 'down'));
+        moveUp.dataset.move = 'up';
+        moveDown.dataset.move = 'down';
+        moveUp.disabled = busy || index === 0;
+        moveDown.disabled = busy || index === selected.length - 1;
+        const remove = control('Entfernen', title(item) + ' aus Reihenfolge entfernen', () => {
+          selected.splice(index, 1);
+          render();
+        });
+        remove.disabled = busy;
+        actions.append(moveUp, moveDown, remove);
+        row.append(label, actions);
+        row.ondragstart = event => {
+          dragged = item.Id;
+          event.dataTransfer.setData('text/plain', item.Id);
+          event.dataTransfer.effectAllowed = 'move';
+        };
+        row.ondragend = () => {
+          dragged = undefined;
+          row.classList.remove('sc-order-drop');
+        };
+        row.ondragover = event => {
+          if (!dragged || dragged === item.Id || busy) return;
+          event.preventDefault();
+          row.classList.add('sc-order-drop');
+        };
+        row.ondragleave = () => row.classList.remove('sc-order-drop');
+        row.ondrop = event => {
+          event.preventDefault();
+          row.classList.remove('sc-order-drop');
+          const source = selected.findIndex(entry => entry.Id === dragged);
+          dragged = undefined;
+          if (!busy) move(source, index);
+        };
+        return row;
+      }));
+      const ids = new Set(selected.map(item => item.Id));
+      ui('candidates').replaceChildren(...candidates.map(item => {
+        const row = document.createElement('li'), label = document.createElement('span');
+        label.textContent = title(item);
+        const added = ids.has(item.Id);
+        const add = control(added ? 'Ausgewählt' : 'Hinzufügen', title(item) + ' hinzufügen', () => {
+          selected.push(item);
+          render();
+        });
+        add.disabled = busy || added || selected.length >= maxSeries;
+        row.append(label, add);
+        return row;
+      }));
+      ui('range').textContent = loadingCandidates ? 'Serien werden geladen …'
+        : candidates.length ? (offset + 1) + '–' + (offset + candidates.length) : 'Keine Serien gefunden.';
+      renderControls();
+    }
+
+    function move(from, to, focus) {
+      if (from < 0 || to < 0 || to >= selected.length || from === to) return;
+      selected.splice(to, 0, selected.splice(from, 1)[0]);
+      render();
+      if (focus) {
+        const row = ui('selected').children[to];
+        (row.querySelector('[data-move=' + focus + ']:not(:disabled)') || row.querySelector('button:not(:disabled)'))?.focus();
+      }
+    }
+
+    async function loadCandidates() {
+      const request = ++searchRequest;
+      loadingCandidates = true;
+      render();
+      try {
+        const data = await ApiClient.getJSON(url('/' + library + '/Series', { search: ui('search').value, offset }));
+        if (request !== searchRequest) return;
+        candidates = data.Items;
+        pageSize = data.PageSize;
+        hasMore = data.HasMore;
+      } catch {
+        if (request === searchRequest) ui('error').textContent = 'Serien konnten nicht geladen werden.';
+      } finally {
+        if (request === searchRequest) {
+          loadingCandidates = false;
+          render();
+        }
+      }
+    }
+
+    async function loadOrder(id) {
+      const request = ++selectionRequest;
+      ++searchRequest;
+      clearTimeout(typing);
+      ui('editor').hidden = true;
+      ui('error').textContent = '';
+      ui('status').textContent = '';
+      if (!id) { library = undefined; return; }
+      try {
+        const data = await ApiClient.getJSON(url('/' + id));
+        if (request !== selectionRequest) return;
+        library = id;
+        ui('enabled').checked = data.Enabled;
+        selected = data.Items;
+        maxSeries = data.MaxSeries;
+        saved = snapshot();
+        ui('search').value = '';
+        offset = 0;
+        candidates = [];
+        ui('editor').hidden = false;
+        await loadCandidates();
+      } catch {
+        if (request === selectionRequest) {
+          library = undefined;
+          ui('error').textContent = 'Die Reihenfolge konnte nicht geladen werden.';
+        }
+      }
+    }
+
+    async function show() {
+      if (panel.hidden || ready || loadingLibraries) return;
+      loadingLibraries = true;
+      ui('status').textContent = 'Bibliotheken werden geladen …';
+      try {
+        const libraries = await ApiClient.getJSON(url());
+        ui('library').replaceChildren(new Option('Bibliothek auswählen', ''),
+          ...libraries.map(item => new Option(item.Name, item.Id)));
+        ui('status').textContent = libraries.length ? '' : 'Keine Serienbibliotheken gefunden.';
+        ui('error').textContent = '';
+        ready = true;
+      } catch {
+        ui('error').textContent = 'Bibliotheken konnten nicht geladen werden.';
+        ui('status').textContent = '';
+      } finally {
+        loadingLibraries = false;
+      }
+    }
+
+    ui('library').onchange = () => {
+      if (library && dirty() && !window.confirm('Ungespeicherte Reihenfolge verwerfen?')) {
+        ui('library').value = library;
+        return;
+      }
+      loadOrder(ui('library').value);
+    };
+    ui('enabled').onchange = renderControls;
+    ui('search').oninput = () => {
+      clearTimeout(typing);
+      offset = 0;
+      typing = setTimeout(loadCandidates, 250);
+    };
+    ui('back').onclick = () => { offset = Math.max(0, offset - pageSize); loadCandidates(); };
+    ui('next').onclick = () => { offset += pageSize; loadCandidates(); };
+    ui('save').onclick = async () => {
+      if (!library || busy) return;
+      const payload = snapshot();
+      busy = true;
+      ui('error').textContent = '';
+      ui('status').textContent = '';
+      render();
+      try {
+        await ApiClient.fetch({ url: url('/' + library), type: 'PUT', contentType: 'application/json', data: payload });
+        saved = payload;
+        ui('status').textContent = ui('enabled').checked && selected.length
+          ? 'Gespeichert. Lade die Jellyfin-Startseite neu, um die Reihenfolge zu sehen.'
+          : 'Gespeichert. Diese Bibliothek verwendet Jellyfins Standardreihenfolge.';
+      } catch (error) {
+        let message;
+        try { message = (await error.json()).Message; } catch { /* No readable server error. */ }
+        ui('error').textContent = message || 'Die Reihenfolge konnte nicht gespeichert werden.';
+      } finally {
+        busy = false;
+        render();
+      }
+    };
+    for (const event of ['shelfcheckpane', 'viewshow', 'pageshow']) page.addEventListener(event, show);
   })();
   </script>
 </div>

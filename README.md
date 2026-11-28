@@ -34,6 +34,14 @@ Der Datumsbericht enthält auch für übersprungene Einträge den verfügbaren N
 
 Bei älteren Berichten mit der früheren Sammelmeldung werden die sichtbaren Einträge beim Öffnen anhand der aktuellen Jellyfin-Daten ergänzt. Die Ergänzung ist als **Aktuelle Prüfung zu einem älteren Bericht** gekennzeichnet. Ein inzwischen entfernter Eintrag lässt sich weiterhin über seine gespeicherte Jellyfin-ID zuordnen.
 
+## Startseiten-Reihenfolge
+
+Unter **ShelfCheck → Startseiten-Reihenfolge** eine Serienbibliothek wählen, Titel hinzufügen und per Ziehen oder mit den Pfeilen sortieren. Anschließend **Feste Reihenfolge für diese Bibliothek aktivieren** auswählen, speichern und die Jellyfin-Startseite neu laden. Jede Bibliothek hat ihre eigene Liste.
+
+In **Kürzlich hinzugefügt** erscheinen die festgelegten Serien zuerst. Ihre Reihenfolge bleibt bei neuen Folgen erhalten. Weitere Serien folgen in Jellyfins normaler Reihenfolge. Bibliotheksrechte, Jugendschutz und das Ausblenden gesehener Inhalte gelten weiterhin. Die sichtbare Anzahl richtet sich nach dem jeweiligen Client.
+
+Die Reihenfolge wird separat im Jellyfin-Datenverzeichnis unter `shelfcheck/home-order.json` gespeichert. Datumsabgleich und Dateibestand bleiben für dieselbe Bibliothek nutzbar. Über das Kontrollkästchen kannst du zur normalen Reihenfolge zurückschalten und die gespeicherte Liste später wieder aktivieren. Getestet mit der Jellyfin-Webstartseite in Version 12.4.
+
 ## Bericht lesen
 
 | Befund | Bedeutung |
