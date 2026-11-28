@@ -20,31 +20,34 @@ public sealed class HomeOrderController(ILibraryManager libraries, HomeOrderStor
 
     [HttpGet]
     public IActionResult Libraries() => Ok(libraries.GetVirtualFolders(false)
-        .Where(folder => folder.CollectionType == CollectionTypeOptions.tvshows && Guid.TryParse(folder.ItemId, out _))
+        .Where(folder => folder.CollectionType is (null or CollectionTypeOptions.mixed or CollectionTypeOptions.movies or CollectionTypeOptions.tvshows)
+            && Guid.TryParse(folder.ItemId, out _))
         .OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase)
-        .Select(folder => new { Id = folder.ItemId, folder.Name }));
+        .Select(folder => new { Id = folder.ItemId, folder.Name, Type = folder.CollectionType?.ToString() ?? "mixed" }));
 
     [HttpGet("{id:guid}")]
     public IActionResult Get(Guid id)
     {
         if (FindLibrary(id) is not { } folder) return NotFound();
         var order = store.Get(id) ?? new HomeOrderSettings(false, []);
-        var entries = FindSeries(folder, order.SeriesIds);
+        var entries = FindTitles(folder, order.ItemIds);
         return Ok(new
         {
             order.Enabled,
-            MaxSeries = HomeOrderStore.MaxSeries,
-            Items = order.SeriesIds.Select(seriesId => entries.TryGetValue(seriesId, out var item)
-                ? new OrderEntry(item.Id, item.Name, item.ProductionYear, true)
-                : new OrderEntry(seriesId, "Serie nicht mehr in dieser Bibliothek", null, false))
+            HomeOrderStore.MaxTitles,
+            MaxSeries = HomeOrderStore.MaxTitles,
+            Items = order.ItemIds.Select(id => entries.TryGetValue(id, out var item)
+                ? ToEntry(item)
+                : new OrderEntry(id, "Titel nicht mehr in dieser Bibliothek", null, false, null))
         });
     }
 
     [HttpGet("{id:guid}/Series")]
-    public IActionResult Series(Guid id, [FromQuery] string? search, [FromQuery] int offset = 0)
+    [HttpGet("{id:guid}/Titles")]
+    public IActionResult Titles(Guid id, [FromQuery] string? search, [FromQuery] int offset = 0)
     {
         if (FindLibrary(id) is not { } folder) return NotFound();
-        var query = SeriesQuery(folder);
+        var query = TitlesQuery(folder);
         query.SearchTerm = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
         query.StartIndex = Math.Max(0, offset);
         query.Limit = PageSize + 1;
@@ -52,7 +55,7 @@ public sealed class HomeOrderController(ILibraryManager libraries, HomeOrderStor
         var items = libraries.GetItemList(query);
         return Ok(new
         {
-            Items = items.Take(PageSize).Select(item => new OrderEntry(item.Id, item.Name, item.ProductionYear, true)),
+            Items = items.Take(PageSize).Select(ToEntry),
             HasMore = items.Count > PageSize,
             PageSize
         });
@@ -62,41 +65,43 @@ public sealed class HomeOrderController(ILibraryManager libraries, HomeOrderStor
     public IActionResult Save(Guid id, HomeOrderSettings order)
     {
         if (FindLibrary(id) is not { } folder) return NotFound();
-        if (order.SeriesIds is null || order.SeriesIds.Length > HomeOrderStore.MaxSeries ||
-            order.SeriesIds.Distinct().Count() != order.SeriesIds.Length || order.SeriesIds.Contains(Guid.Empty))
-            return BadRequest(new { Message = $"Wähle bis zu {HomeOrderStore.MaxSeries} unterschiedliche Serien." });
-        var existing = store.Get(id)?.SeriesIds.ToHashSet() ?? [];
-        var added = order.SeriesIds.Where(seriesId => !existing.Contains(seriesId)).ToArray();
-        if (FindSeries(folder, added).Count != added.Length)
-            return BadRequest(new { Message = "Mindestens eine neue Serie gehört nicht zu dieser Bibliothek." });
+        if (order.ItemIds is null || order.ItemIds.Length > HomeOrderStore.MaxTitles ||
+            order.ItemIds.Distinct().Count() != order.ItemIds.Length || order.ItemIds.Contains(Guid.Empty))
+            return BadRequest(new { Message = $"Wähle bis zu {HomeOrderStore.MaxTitles} unterschiedliche Titel." });
+        var existing = store.Get(id)?.ItemIds.ToHashSet() ?? [];
+        var added = order.ItemIds.Where(itemId => !existing.Contains(itemId)).ToArray();
+        if (FindTitles(folder, added).Count != added.Length)
+            return BadRequest(new { Message = "Mindestens ein neuer Titel gehört nicht zu dieser Bibliothek." });
         store.Save(id, order);
         return NoContent();
     }
 
     private CollectionFolder? FindLibrary(Guid id)
     {
-        if (!libraries.GetVirtualFolders(false).Any(folder => folder.CollectionType == CollectionTypeOptions.tvshows &&
-                Guid.TryParse(folder.ItemId, out var libraryId) && libraryId == id)) return null;
-        return libraries.GetItemById(id) is CollectionFolder { PhysicalFolderIds.Length: > 0 } folder ? folder : null;
+        return libraries.GetItemById(id) is CollectionFolder { PhysicalFolderIds.Length: > 0 } folder &&
+            HomeOrderLibraries.TitleKinds(folder.CollectionType).Length > 0 ? folder : null;
     }
 
-    private Dictionary<Guid, BaseItem> FindSeries(CollectionFolder folder, Guid[] ids) =>
+    private Dictionary<Guid, BaseItem> FindTitles(CollectionFolder folder, Guid[] ids) =>
         ids.Chunk(64).SelectMany(batch =>
         {
-            var query = SeriesQuery(folder);
+            var query = TitlesQuery(folder);
             query.ItemIds = batch;
             return libraries.GetItemList(query);
         }).ToDictionary(item => item.Id);
 
-    private static InternalItemsQuery SeriesQuery(CollectionFolder folder) => new()
+    private static InternalItemsQuery TitlesQuery(CollectionFolder folder) => new()
     {
         TopParentIds = folder.PhysicalFolderIds,
-        IncludeItemTypes = [BaseItemKind.Series],
+        IncludeItemTypes = HomeOrderLibraries.TitleKinds(folder.CollectionType),
         IsVirtualItem = false,
         EnableTotalRecordCount = false,
         GroupByPresentationUniqueKey = false,
         DtoOptions = DtoOptions.StoredColumnsOnly
     };
 
-    private sealed record OrderEntry(Guid Id, string Name, int? Year, bool Available);
+    private static OrderEntry ToEntry(BaseItem item) =>
+        new(item.Id, item.Name, item.ProductionYear, true, item.GetBaseItemKind().ToString());
+
+    private sealed record OrderEntry(Guid Id, string Name, int? Year, bool Available, string? Type);
 }

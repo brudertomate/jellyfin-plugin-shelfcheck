@@ -1,13 +1,27 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Configuration;
 
 namespace ShelfCheck;
 
-public sealed record HomeOrderSettings(bool Enabled, Guid[] SeriesIds);
+// Keep the original JSON key so saved series orders and older dashboard requests still load.
+public sealed record HomeOrderSettings(bool Enabled, [property: JsonPropertyName("SeriesIds")] Guid[] ItemIds);
+
+internal static class HomeOrderLibraries
+{
+    public static BaseItemKind[] TitleKinds(CollectionType? collectionType) => collectionType switch
+    {
+        CollectionType.movies => [BaseItemKind.Movie],
+        CollectionType.tvshows => [BaseItemKind.Series],
+        null or CollectionType.unknown => [BaseItemKind.Movie, BaseItemKind.Series],
+        _ => []
+    };
+}
 
 public sealed class HomeOrderStore(IApplicationPaths paths)
 {
-    public const int MaxSeries = 1000;
+    public const int MaxTitles = 1000;
     private readonly string _file = Path.Combine(paths.DataPath, "shelfcheck", "home-order.json");
     private readonly object _gate = new();
     private Dictionary<Guid, HomeOrderSettings>? _settings;
@@ -16,7 +30,7 @@ public sealed class HomeOrderStore(IApplicationPaths paths)
     {
         get
         {
-            lock (_gate) return Read().Values.Any(order => order.Enabled && order.SeriesIds.Length > 0);
+            lock (_gate) return Read().Values.Any(order => order is { Enabled: true, ItemIds.Length: > 0 });
         }
     }
 

@@ -188,8 +188,8 @@
     </section>
     <section data-panel="order" hidden>
       <h2>Kürzlich hinzugefügt</h2>
-      <p>Lege die ersten Serien einer Startseitenreihe fest. Weitere Serien folgen in der üblichen Jellyfin-Reihenfolge.</p>
-      <label>Serienbibliothek <select is="emby-select" data-order="library" style="width:100%"></select></label>
+      <p>Lege die ersten Filme und Serien einer Startseitenreihe fest. Weitere Titel folgen in der üblichen Jellyfin-Reihenfolge.</p>
+      <label>Bibliothek <select is="emby-select" data-order="library" style="width:100%"></select></label>
       <p role="alert" data-order="error"></p>
       <p role="status" data-order="status"></p>
       <div data-order="editor" hidden>
@@ -199,12 +199,12 @@
           <section class="sc-card">
             <h3>Vorschau der festen Reihenfolge</h3>
             <p class="sc-path">Ziehen oder mit den Pfeilen verschieben.</p>
-            <p data-order="empty">Noch keine Serien ausgewählt.</p>
+            <p data-order="empty">Noch keine Titel ausgewählt.</p>
             <ol class="sc-order-list" data-order="selected"></ol>
           </section>
           <section class="sc-card">
-            <h3>Serien hinzufügen</h3>
-            <label>Serientitel suchen <input is="emby-input" type="search" data-order="search" style="width:100%"></label>
+            <h3>Titel hinzufügen</h3>
+            <label>Nach Titel suchen <input is="emby-input" type="search" data-order="search" style="width:100%"></label>
             <ul class="sc-order-list" data-order="candidates"></ul>
             <p data-order="range"></p>
             <button is="emby-button" class="raised" data-order="back">Zurück</button>
@@ -705,12 +705,13 @@
     const panel = page.querySelector('[data-panel=order]');
     const ui = name => panel.querySelector('[data-order=' + name + ']');
     const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/HomeOrder' + path, params);
-    let library, selected = [], candidates = [], saved = '', offset = 0, pageSize = 30, maxSeries = 0;
+    let library, selected = [], candidates = [], saved = '', offset = 0, pageSize = 30, maxTitles = 0;
     let ready = false, loadingLibraries = false, busy = false, hasMore = false, loadingCandidates = false;
     let selectionRequest = 0, searchRequest = 0, typing, dragged;
     const snapshot = () => JSON.stringify({ Enabled: ui('enabled').checked, SeriesIds: selected.map(item => item.Id) });
     const dirty = () => saved !== snapshot();
     const title = item => item.Name + (item.Year ? ' (' + item.Year + ')' : '');
+    const titleWithType = item => title(item) + (item.Type === 'Movie' ? ' · Film' : item.Type === 'Series' ? ' · Serie' : '');
 
     function control(text, label, handler) {
       const button = document.createElement('button');
@@ -735,7 +736,7 @@
       ui('selected').replaceChildren(...selected.map((item, index) => {
         const row = document.createElement('li'), label = document.createElement('span'), actions = document.createElement('span');
         row.draggable = !busy;
-        label.textContent = (index + 1) + '. ' + title(item);
+        label.textContent = (index + 1) + '. ' + titleWithType(item);
         const moveUp = control('↑', title(item) + ' nach oben', () => move(index, index - 1, 'up'));
         const moveDown = control('↓', title(item) + ' nach unten', () => move(index, index + 1, 'down'));
         moveUp.dataset.move = 'up';
@@ -776,18 +777,18 @@
       const ids = new Set(selected.map(item => item.Id));
       ui('candidates').replaceChildren(...candidates.map(item => {
         const row = document.createElement('li'), label = document.createElement('span');
-        label.textContent = title(item);
+        label.textContent = titleWithType(item);
         const added = ids.has(item.Id);
         const add = control(added ? 'Ausgewählt' : 'Hinzufügen', title(item) + ' hinzufügen', () => {
           selected.push(item);
           render();
         });
-        add.disabled = busy || added || selected.length >= maxSeries;
+        add.disabled = busy || added || selected.length >= maxTitles;
         row.append(label, add);
         return row;
       }));
-      ui('range').textContent = loadingCandidates ? 'Serien werden geladen …'
-        : candidates.length ? (offset + 1) + '–' + (offset + candidates.length) : 'Keine Serien gefunden.';
+      ui('range').textContent = loadingCandidates ? 'Titel werden geladen …'
+        : candidates.length ? (offset + 1) + '–' + (offset + candidates.length) : 'Keine Titel gefunden.';
       renderControls();
     }
 
@@ -806,13 +807,13 @@
       loadingCandidates = true;
       render();
       try {
-        const data = await ApiClient.getJSON(url('/' + library + '/Series', { search: ui('search').value, offset }));
+        const data = await ApiClient.getJSON(url('/' + library + '/Titles', { search: ui('search').value, offset }));
         if (request !== searchRequest) return;
         candidates = data.Items;
         pageSize = data.PageSize;
         hasMore = data.HasMore;
       } catch {
-        if (request === searchRequest) ui('error').textContent = 'Serien konnten nicht geladen werden.';
+        if (request === searchRequest) ui('error').textContent = 'Titel konnten nicht geladen werden.';
       } finally {
         if (request === searchRequest) {
           loadingCandidates = false;
@@ -835,7 +836,7 @@
         library = id;
         ui('enabled').checked = data.Enabled;
         selected = data.Items;
-        maxSeries = data.MaxSeries;
+        maxTitles = data.MaxTitles;
         saved = snapshot();
         ui('search').value = '';
         offset = 0;
@@ -856,9 +857,10 @@
       ui('status').textContent = 'Bibliotheken werden geladen …';
       try {
         const libraries = await ApiClient.getJSON(url());
+        const libraryTypes = { movies: 'Filme', tvshows: 'Serien', mixed: 'Gemischt' };
         ui('library').replaceChildren(new Option('Bibliothek auswählen', ''),
-          ...libraries.map(item => new Option(item.Name, item.Id)));
-        ui('status').textContent = libraries.length ? '' : 'Keine Serienbibliotheken gefunden.';
+          ...libraries.map(item => new Option(item.Name + ' · ' + libraryTypes[item.Type], item.Id)));
+        ui('status').textContent = libraries.length ? '' : 'Keine passenden Bibliotheken gefunden.';
         ui('error').textContent = '';
         ready = true;
       } catch {

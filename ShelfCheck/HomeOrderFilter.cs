@@ -2,6 +2,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
@@ -39,10 +40,11 @@ public sealed class HomeOrderFilter(HomeOrderStore store, ILibraryManager librar
         {
             if (!store.AnyEnabled) return;
             var libraryId = ResolveLibraryId(parentId);
-            if (store.Get(libraryId) is not { Enabled: true, SeriesIds.Length: > 0 } order ||
-                libraries.GetItemById(libraryId) is not CollectionFolder
-                    { CollectionType: CollectionType.tvshows, PhysicalFolderIds.Length: > 0 } folder)
+            if (store.Get(libraryId) is not { Enabled: true, ItemIds.Length: > 0 } order ||
+                libraries.GetItemById(libraryId) is not CollectionFolder { PhysicalFolderIds.Length: > 0 } folder)
                 return;
+            var kinds = HomeOrderLibraries.TitleKinds(folder.CollectionType);
+            if (kinds.Length == 0) return;
 
             // The native action already validated the requested user (including the legacy route).
             var userId = Argument(args, "userId") as Guid?;
@@ -55,17 +57,20 @@ public sealed class HomeOrderFilter(HomeOrderStore store, ILibraryManager librar
             if (users.GetUserById(userId.Value) is not { } user || !folder.IsVisible(user))
                 return;
 
-            var native = original.ToArray();
-            var existing = native.Select(item => (Item: item, SeriesId: SeriesId(item))).ToArray();
-            var nativeSeriesIds = existing.Select(entry => entry.SeriesId).OfType<Guid>().ToHashSet();
+            var existing = original.Select(item => (Item: item, TitleId: TitleId(item))).ToArray();
+            var nativeIds = existing.Select(entry => entry.TitleId).ToHashSet();
             var isPlayed = Argument(args, "isPlayed") as bool? ?? (user.HidePlayedInLatest ? false : (bool?)null);
-            var ordered = VisibleSeries(user, folder, order.SeriesIds, nativeSeriesIds, isPlayed, limit);
+            var ordered = VisibleTitles(user, folder, kinds, order.ItemIds, nativeIds, isPlayed, limit);
             if (ordered.Count == 0) return;
 
             var fixedCards = dto.GetBaseItemDtos(ordered, DtoOptionsFor(args), user);
             var fixedIds = fixedCards.Select(item => item.Id).ToHashSet();
+            // A pinned movie outside the native results may be another version of a movie already there.
+            var alternateMovieKeys = ordered.OfType<Movie>()
+                .Where(movie => fixedIds.Contains(movie.Id) && !nativeIds.Contains(movie.Id))
+                .Select(movie => movie.GetPresentationUniqueKey()).ToHashSet(StringComparer.Ordinal);
             ((ObjectResult)executed.Result).Value = fixedCards.Concat(existing
-                .Where(entry => !entry.SeriesId.HasValue || !fixedIds.Contains(entry.SeriesId.Value))
+                .Where(entry => !fixedIds.Contains(entry.TitleId) && !IsPinnedMovieVersion(entry.Item, alternateMovieKeys))
                 .Select(entry => entry.Item)).Take(limit).ToArray();
         }
         catch (Exception exception)
@@ -78,27 +83,33 @@ public sealed class HomeOrderFilter(HomeOrderStore store, ILibraryManager librar
         libraries.GetItemById(parentId) is UserView { DisplayParentId: var displayId } && displayId != Guid.Empty
             ? displayId : parentId;
 
-    private List<BaseItem> VisibleSeries(User user, CollectionFolder folder, Guid[] wanted, HashSet<Guid> native,
-        bool? isPlayed, int limit)
+    private List<BaseItem> VisibleTitles(User user, CollectionFolder folder, BaseItemKind[] kinds, Guid[] wanted,
+        HashSet<Guid> native, bool? isPlayed, int limit)
     {
         var ordered = new List<BaseItem>();
+        var movieKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var ids in wanted.Chunk(32))
         {
             var entries = libraries.GetItemList(new InternalItemsQuery(user)
             {
                 TopParentIds = folder.PhysicalFolderIds,
                 ItemIds = ids,
-                IncludeItemTypes = [BaseItemKind.Series],
+                IncludeItemTypes = kinds,
                 GroupByPresentationUniqueKey = false,
                 IsVirtualItem = false,
                 EnableTotalRecordCount = false
-            }).OfType<Series>().ToDictionary(series => series.Id);
+            }).ToDictionary(item => item.Id);
 
             foreach (var id in ids)
             {
-                if (!entries.TryGetValue(id, out var series) || !series.IsVisible(user)) continue;
-                if (!native.Contains(id) && !HasEligibleEpisode(user, folder, id, isPlayed)) continue;
-                ordered.Add(series);
+                if (!entries.TryGetValue(id, out var item) || !item.IsVisible(user)) continue;
+                if (item is Series && !native.Contains(id) && !HasEligibleEpisode(user, folder, id, isPlayed)) continue;
+                if (item is Movie movie)
+                {
+                    if (isPlayed is bool played && !native.Contains(id) && movie.IsPlayed(user, null) != played) continue;
+                    if (!movieKeys.Add(movie.GetPresentationUniqueKey())) continue;
+                }
+                ordered.Add(item);
                 if (ordered.Count >= limit) return ordered;
             }
         }
@@ -117,16 +128,19 @@ public sealed class HomeOrderFilter(HomeOrderStore store, ILibraryManager librar
             EnableTotalRecordCount = false
         }).Count > 0;
 
-    private Guid? SeriesId(BaseItemDto item)
+    private bool IsPinnedMovieVersion(BaseItemDto item, HashSet<string> movieKeys) =>
+        movieKeys.Count > 0 && item.Type == BaseItemKind.Movie &&
+        libraries.GetItemById(item.Id) is Movie movie && movieKeys.Contains(movie.GetPresentationUniqueKey());
+
+    private Guid TitleId(BaseItemDto item)
     {
-        if (item.Type == BaseItemKind.Series) return item.Id;
-        if (item.Type is not (BaseItemKind.Season or BaseItemKind.Episode)) return null;
+        if (item.Type is not (BaseItemKind.Season or BaseItemKind.Episode)) return item.Id;
         if (item.SeriesId is { } id && id != Guid.Empty) return id;
         return libraries.GetItemById(item.Id) switch
         {
             Episode episode => episode.SeriesId,
             Season season => season.SeriesId,
-            _ => null
+            _ => item.Id
         };
     }
 
