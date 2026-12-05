@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.11.0.0",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/brudertomate/jellyfin-plugin-shelfcheck/releases/download/v1.11.0.0/ShelfCheck-1.11.0.0.zip",
+        "checksum": "e3d858216f18f446a0be3ec722ade54d",
+        "timestamp": "2026-12-05T11:22:14Z",
+        "changelog": "https://github.com/brudertomate/jellyfin-plugin-shelfcheck/releases/tag/v1.11.0.0"
+      },
+      {
         "version": "1.10.0.0",
         "targetAbi": "12.4.0.0",
         "sourceUrl": "https://github.com/brudertomate/jellyfin-plugin-shelfcheck/releases/download/v1.10.0.0/ShelfCheck-1.10.0.0.zip",
