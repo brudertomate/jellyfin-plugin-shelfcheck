@@ -22,6 +22,7 @@
     <Compile Include="../ShelfCheck/EpisodeTextSearch.cs" Link="EpisodeTextSearch.cs" />
     <Compile Include="../ShelfCheck/EpisodeTextStore.cs" Link="EpisodeTextStore.cs" />
     <Compile Include="../ShelfCheck/EpisodeTextSync.cs" Link="EpisodeTextSync.cs" />
+    <Compile Include="../ShelfCheck/EpisodeProviderThrottle.cs" Link="EpisodeProviderThrottle.cs" />
     <Compile Include="../ShelfCheck/DateSync.cs" Link="DateSync.cs" />
     <Compile Include="../ShelfCheck/SeasonIdModels.cs" Link="SeasonIdModels.cs" />
     <Compile Include="../ShelfCheck/SeasonNfoIds.cs" Link="SeasonNfoIds.cs" />

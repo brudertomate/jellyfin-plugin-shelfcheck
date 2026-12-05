@@ -16,11 +16,22 @@ public sealed class EpisodeTextController(EpisodeTextSync sync, EpisodeTextStore
     [HttpPut("Settings")]
     public IActionResult Settings([FromBody] EpisodeTextSettings settings) => Result(sync.Configure(settings));
 
+    [HttpPost("Start")]
+    public IActionResult Start() => Result(sync.Start());
+
+    [HttpPost("Pause")]
+    public IActionResult Pause() { sync.Pause(); return NoContent(); }
+
+    [HttpPost("Resume")]
+    public IActionResult Resume() => Result(sync.Start(true));
+
     [HttpPost("Preview")]
-    public IActionResult Preview() => Result(sync.Start(false));
+    public IActionResult Preview() => Legacy();
 
     [HttpPost("Apply/{id:long}")]
-    public IActionResult Apply(long id) => Result(sync.Start(true, id));
+    public IActionResult Apply(long id) => Legacy();
+
+    private IActionResult Legacy() => Conflict(new { Message = "Der Vorschau-Ablauf wurde ersetzt. Lade die Seite neu und starte ‚Episodentexte prüfen‘. Alte Vorschläge werden dabei verworfen; neue passende Texte werden direkt gespeichert." });
 
     [HttpPost("Abort")]
     public IActionResult Abort() { sync.Abort(); return NoContent(); }

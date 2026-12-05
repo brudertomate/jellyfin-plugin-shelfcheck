@@ -104,6 +104,31 @@ public static class EpisodeTextChecks
         reopened.Run(run with { Id = run.Id + 1, State = "Completed" }, true);
         Require(reopened.Report(null, 0).Total == 0, "New preview retained stale proposals.");
         Require(new EpisodeTextStore(paths).Run() is { State: "Completed" }, "Completed preview was changed during restart.");
+        var direct = run with { Id = run.Id + 2, Mode = "Sync", State = "Running", Scope = "test" };
+        reopened.Run(direct, true);
+        var work = Enumerable.Range(0, 260).Select(_ => Guid.NewGuid()).ToArray();
+        reopened.Prepare(direct, work, CancellationToken.None);
+        Require(reopened.Batch().Count == 128 && reopened.WorkCounts() == (260, 0), "Durable queue was not bounded or complete.");
+        var writing = first with { Id = work[0], Status = "Writing" };
+        reopened.Row(writing);
+        Require(reopened.Batch()[0].Writing == writing && reopened.WorkCounts().Done == 0, "Write-ahead entry was treated as complete.");
+        reopened.Row(writing with { Status = "Changed" });
+        reopened.Row(writing with { Status = "Changed" });
+        Require(reopened.Counts().GetValueOrDefault("Changed") == 1 && !reopened.Counts().ContainsKey("Writing") && reopened.WorkCounts().Done == 1,
+            "Cached counters drifted after replacing a journal entry.");
+        var restart = new EpisodeTextStore(paths);
+        Require(restart.Run() is { Mode: "Sync", State: "Paused", Phase: "Processing" } && restart.WorkCounts() == (260,1) &&
+            restart.Counts().GetValueOrDefault("Changed") == 1, "Restart lost resumable queue/counters.");
+        using (var cancellation = new CancellationTokenSource())
+        {
+            cancellation.Cancel();
+            try { restart.Prepare(direct, [Guid.NewGuid()], cancellation.Token); throw new InvalidOperationException("Queue preparation ignored cancellation."); }
+            catch (OperationCanceledException) { }
+        }
+        Require(restart.WorkCounts() == (260,1), "Cancelled preparation committed partial work.");
+        restart.Run(direct with { Id = direct.Id + 1 }, true);
+        Require(restart.WorkCounts() == (0,0) && restart.Report(null,0).Total == 0 && restart.Counts().Count == 0,
+            "Fresh direct run retained old suggestions or work.");
         Console.WriteLine("Episode text checks passed: language/provider priority, independent field fallback, placeholders, failures, cancellation, report persistence and pagination.");
     }
 

@@ -77,6 +77,8 @@ try
     DateStoreChecks.Run(Path.Join(root.FullName, "DateStore"));
     await EpisodeTextChecks.Run(Path.Join(root.FullName, "EpisodeStore"));
     await EpisodeSyncChecks.Run(Path.Join(root.FullName, "EpisodeSync"));
+    await EpisodeBulkChecks.Run(Path.Join(root.FullName, "EpisodeBulk"));
+    await EpisodeProviderChecks.Run();
     await SeasonIdChecks.Run(Path.Join(root.FullName, "SeasonIds"));
     await SeasonRepairChecks.Run(Path.Join(root.FullName, "SeasonRepair"));
     var calls = new List<string>();
