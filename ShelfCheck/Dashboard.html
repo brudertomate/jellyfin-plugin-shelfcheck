@@ -50,6 +50,7 @@
     <nav aria-label="ShelfCheck" style="display:flex;gap:.5em;flex-wrap:wrap;margin-bottom:1.5em">
       <button is="emby-button" class="raised button-submit" data-pane="files" aria-pressed="true">Dateibestand</button>
       <button is="emby-button" class="raised" data-pane="dates" aria-pressed="false">Datumsabgleich</button>
+      <button is="emby-button" class="raised" data-pane="episodes" aria-pressed="false">Episodentexte</button>
       <button is="emby-button" class="raised" data-pane="order" aria-pressed="false">Startseiten-Reihenfolge</button>
     </nav>
     <section data-panel="files">
@@ -184,6 +185,45 @@
         <p data-date="range" aria-live="polite"></p>
         <button is="emby-button" class="raised" data-date="back">Zurück</button>
         <button is="emby-button" class="raised" data-date="next">Weiter</button>
+      </section>
+    </section>
+    <section data-panel="episodes" hidden>
+      <h2>Episodentitel und Beschreibungen</h2>
+      <p>Ruft Texte von den aktiven Metadatenanbietern deiner Bibliotheken ab: zuerst Deutsch, dann Englisch, dann die Originalsprache der Serie. Die Reihenfolge gilt für Titel und Beschreibung einzeln.</p>
+      <p>Standardmäßig werden leere Titel, Bezeichnungen wie „Folge 1“ und fehlende Beschreibungen ergänzt. Ohne passende Anbieterinformationen bleibt der bisherige Wert erhalten. Gesperrte Episoden und gesperrte Felder werden nicht geändert.</p>
+      <details class="sc-card">
+        <summary data-episode="selection-summary">Freigegebene Bibliotheken</summary>
+        <fieldset data-episode="libraries"><legend>Serien und gemischte Bibliotheken</legend></fieldset>
+        <label style="display:block;margin:1em 0"><input type="checkbox" data-episode="replace"> Auch vorhandene Titel und Beschreibungen nach der Sprachreihenfolge neu abrufen und ersetzen</label>
+        <button is="emby-button" class="raised" data-episode="save" disabled>Einstellungen speichern</button>
+        <p data-episode="settings-note" role="status"></p>
+      </details>
+      <div class="sc-card">
+        <button is="emby-button" class="raised button-submit" data-episode="preview" disabled>Texte als Vorschau abrufen</button>
+        <button is="emby-button" class="raised" data-episode="apply" disabled>Vorschauänderungen übernehmen</button>
+        <button is="emby-button" class="raised" data-episode="abort" hidden>Abbrechen</button>
+        <p role="status" data-episode="status">Wird geladen …</p>
+        <progress data-episode="progress" max="100" value="0" hidden></progress>
+        <p class="sc-path" data-episode="current"></p>
+      </div>
+      <p role="alert" data-episode="error"></p>
+      <section data-episode="report" hidden>
+        <h2>Letzter Lauf</h2>
+        <p>Eine neue Vorschau ersetzt diesen Bericht. Beim Übernehmen werden nur die hier vorgeschlagenen Texte geschrieben. Jellyfins NFO-Einstellungen gelten weiterhin; ein späterer Metadaten-Refresh kann Texte erneut ändern.</p>
+        <p data-episode="counts"></p>
+        <label>Ergebnis <select is="emby-select" data-episode="filter">
+          <option value="">Alle Ergebnisse</option><option value="Proposed">Würde ändern</option>
+          <option value="Changed">Geändert</option><option value="Missing">Texte fehlen beim Anbieter</option>
+          <option value="Unchanged">Unverändert</option><option value="Skipped">Übersprungen</option>
+          <option value="Conflict">Zwischenzeitlich geändert</option><option value="Failed">Fehlgeschlagen</option>
+        </select></label>
+        <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
+          <thead><tr><th>Episode</th><th>Bisher</th><th>Vorschlag / übernommen</th><th>Ergebnis</th></tr></thead>
+          <tbody data-episode="rows"></tbody>
+        </table></div>
+        <p data-episode="range" aria-live="polite"></p>
+        <button is="emby-button" class="raised" data-episode="back">Zurück</button>
+        <button is="emby-button" class="raised" data-episode="next">Weiter</button>
       </section>
     </section>
     <section data-panel="order" hidden>
@@ -909,6 +949,110 @@
       }
     };
     for (const event of ['shelfcheckpane', 'viewshow', 'pageshow']) page.addEventListener(event, show);
+  })();
+  (function () {
+    const pages = document.querySelectorAll('#shelfCheckPage'), page = pages[pages.length - 1];
+    const panel = page.querySelector('[data-panel=episodes]');
+    const ui = name => panel.querySelector('[data-episode=' + name + ']');
+    const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/Episodes' + path, params);
+    const labels = {Proposed:'Würde ändern',Changed:'Geändert',Missing:'Texte fehlen',Unchanged:'Unverändert',
+      Skipped:'Übersprungen',Conflict:'Zwischenzeitlich geändert',Failed:'Fehlgeschlagen'};
+    const states = {Running:'Läuft',Waiting:'Wartet auf den Bibliotheksscan',Completed:'Abgeschlossen',
+      Cancelled:'Abgebrochen',Interrupted:'Unterbrochen',Failed:'Fehlgeschlagen'};
+    let visible = false, generation = 0, timer, changing = false, loaded = false, data, report, saved = '', offset = 0;
+    const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input => input.value).sort(),Replace:ui('replace').checked});
+    const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),Replace:value.Replace});
+    function controls() {
+      const dirty = loaded && key(settings()) !== saved, busy = !!data?.Busy || changing;
+      ui('libraries').disabled = busy;
+      ui('replace').disabled = busy;
+      ui('save').disabled = !dirty || busy;
+      ui('preview').disabled = !loaded || dirty || busy || !settings().Libraries.length;
+      ui('apply').disabled = !loaded || dirty || busy || data?.Run?.Mode !== 'Preview' || data?.Run?.State !== 'Completed' ||
+        !report?.Counts.Proposed || key(data.Run.Settings) !== saved;
+      ui('abort').hidden = !data?.Busy;
+      ui('abort').disabled = changing;
+      ui('selection-summary').textContent = 'Freigegebene Bibliotheken · ' + settings().Libraries.length + ' ausgewählt';
+      ui('settings-note').textContent = dirty ? 'Einstellungen vor dem Abruf speichern.' : '';
+    }
+    function cell(text) { const td = document.createElement('td'); td.textContent = text || ''; return td; }
+    function description(parent, title, text) {
+      if (!text) return;
+      const details = document.createElement('details'), summary = document.createElement('summary'), body = document.createElement('p');
+      summary.textContent = title; body.textContent = text; body.style.whiteSpace = 'pre-wrap';
+      details.append(summary,body); parent.append(details);
+    }
+    function textValue(parent, title, value) {
+      if (!value) return;
+      const line = document.createElement('p'); line.textContent = title + ': ' + value.Text;
+      if (title === 'Beschreibung') description(parent, 'Beschreibung anzeigen', value.Text); else parent.append(line);
+      const source = document.createElement('small'); source.style.display = 'block';
+      source.textContent = title + ' · angefragt: ' + value.Language + ' · ' + value.Provider; parent.append(source);
+    }
+    async function refresh(current) {
+      try {
+        const [next, result] = await Promise.all([ApiClient.getJSON(url()),
+          ApiClient.getJSON(url('/Report',{status:ui('filter').value,offset}))]);
+        if (!visible || current !== generation) return;
+        data = next; report = result;
+        if (!loaded) {
+          page.renderLibraryGroups(ui('libraries'),data.Libraries,item => data.Settings.Libraries.includes(item.Id),controls);
+          ui('replace').checked = data.Settings.Replace; saved = key(data.Settings); loaded = true;
+        }
+        const run = data.Run;
+        ui('status').textContent = run ? (run.Mode === 'Preview' ? 'Vorschau' : 'Übernehmen') + ' · ' +
+          (states[run.State] || run.State) + ' · ' + run.Done + ' / ' + run.Total + (run.Message ? ' · ' + run.Message : '') : 'Noch kein Abruf gestartet.';
+        ui('current').textContent = run?.CurrentItem || '';
+        ui('progress').hidden = !data.Busy; ui('progress').value = run?.Total ? 100 * run.Done / run.Total : 0;
+        ui('report').hidden = !run;
+        ui('counts').textContent = Object.entries(result.Counts).map(([name,count]) => (labels[name] || name) + ': ' + count).join(' · ');
+        ui('rows').replaceChildren(...result.Items.map(row => {
+          const tr = document.createElement('tr'), entry = cell(''), before = cell(row.BeforeTitle), after = cell('');
+          const link = document.createElement('a'); link.textContent = row.Name;
+          link.href = '#/details?id=' + encodeURIComponent(row.Id) + '&serverId=' + encodeURIComponent(ApiClient.serverId()); entry.append(link);
+          if (row.Path) { const path = document.createElement('p'); path.className = 'sc-path'; path.textContent = row.Path; entry.append(path); }
+          description(before,'Bisherige Beschreibung',row.BeforeOverview);
+          textValue(after,'Titel',row.Title); textValue(after,'Beschreibung',row.Overview);
+          const outcome = cell(labels[row.Status] || row.Status); description(outcome,'Hinweise',row.Detail);
+          [entry,before,after,outcome].forEach((td,index) => {td.dataset.label=['Episode','Bisher','Vorschlag / übernommen','Ergebnis'][index];tr.append(td);});
+          return tr;
+        }));
+        ui('range').textContent = result.Total ? (offset + 1) + '–' + (offset + result.Items.length) + ' von ' + result.Total : 'Keine Ergebnisse für diesen Filter.';
+        ui('back').disabled = offset === 0; ui('next').disabled = offset + result.Items.length >= result.Total;
+        controls();
+      } catch (error) {
+        if (visible && current === generation) ui('error').textContent = 'Episodenabgleich konnte nicht geladen werden. ' + (error.message || error.statusText || '');
+      } finally {
+        if (visible && current === generation) { clearTimeout(timer); timer = setTimeout(() => refresh(current),3000); }
+      }
+    }
+    async function action(path,type='POST',payload) {
+      if (changing) return;
+      changing = true; controls(); ui('error').textContent = '';
+      try {
+        await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload ? JSON.stringify(payload) : undefined});
+        if (path === '/Settings') saved = key(payload);
+        if (path === '/Preview' || path.startsWith('/Apply')) { offset = 0; ui('filter').value = ''; }
+      } catch (error) {
+        let message; try { message = (await error.json()).Message; } catch {}
+        ui('error').textContent = message || error.message || 'Die Aktion konnte nicht gestartet werden.';
+      } finally {
+        changing = false; controls(); clearTimeout(timer); if (visible) refresh(++generation);
+      }
+    }
+    ui('replace').onchange = controls;
+    ui('save').onclick = () => action('/Settings','PUT',settings());
+    ui('preview').onclick = () => action('/Preview');
+    ui('apply').onclick = () => action('/Apply/' + data.Run.Id);
+    ui('abort').onclick = () => action('/Abort');
+    ui('filter').onchange = () => {offset=0;clearTimeout(timer);refresh(++generation);};
+    ui('back').onclick = () => {offset=Math.max(0,offset-50);clearTimeout(timer);refresh(++generation);};
+    ui('next').onclick = () => {offset+=50;clearTimeout(timer);refresh(++generation);};
+    function show() { if (visible || panel.hidden) return; visible=true;loaded=false;clearTimeout(timer);refresh(++generation); }
+    function hide() { visible=false;++generation;clearTimeout(timer); }
+    page.addEventListener('shelfcheckpane',() => {if(panel.hidden)hide();else show();});
+    for (const event of ['viewshow','pageshow']) page.addEventListener(event,show);
+    for (const event of ['viewhide','pagehide']) page.addEventListener(event,hide);
   })();
   </script>
 </div>

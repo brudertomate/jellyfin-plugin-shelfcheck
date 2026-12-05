@@ -14,7 +14,7 @@ Gebaut für Jellyfin Server **12.4** und .NET 10.
    ```
 
 3. Im Plugin-Katalog **ShelfCheck** installieren und Jellyfin neu starten.
-4. Die Plugin-Seite **ShelfCheck** öffnen. Unter **Dateibestand** kannst du den Dateiscan starten. Unter **Datumsabgleich** kannst du Film- und Serienbibliotheken für die Datumsänderung freigeben. Jellyfin bietet für beide Funktionen optionale Zeitpläne unter **Geplante Aufgaben → ShelfCheck**. Die Standardlisten der Zeitpläne sind leer.
+4. Die Plugin-Seite **ShelfCheck** öffnen. Unter **Dateibestand** kannst du den Dateiscan starten. Unter **Datumsabgleich** kannst du Film- und Serienbibliotheken für die Datumsänderung freigeben. Jellyfin bietet für diese beiden Funktionen optionale Zeitpläne unter **Geplante Aufgaben → ShelfCheck**. Die Standardlisten der Zeitpläne sind leer. Unter **Episodentexte** kannst du fehlende Episodentitel und Beschreibungen mit Sprach-Fallback ergänzen.
 
 Jellyfin bezieht kompatible Plugin-Updates über dieselbe URL. Unter Docker braucht der Jellyfin-Prozess Lesezugriff auf die eingebundenen Medienpfade.
 
@@ -33,6 +33,18 @@ Die Datumsdatenbank liegt unter `shelfcheck/dates.db`. Bei aktiviertem Jellyfin-
 Der Datumsbericht enthält auch für übersprungene Einträge den verfügbaren Namen, Typ, Dateipfad, passende Bibliotheken und die Jellyfin-ID. Er unterscheidet fehlende Einträge, virtuelle Einträge, fehlende Pfade, nicht lokale Pfade und Pfadausschlüsse. Bei überlappenden Bibliotheken nennt er die abgewählte Bibliothek und deren ausschließenden Pfad. Diese Angaben stehen auch unter **Bericht kopieren**.
 
 Bei älteren Berichten mit der früheren Sammelmeldung werden die sichtbaren Einträge beim Öffnen anhand der aktuellen Jellyfin-Daten ergänzt. Die Ergänzung ist als **Aktuelle Prüfung zu einem älteren Bericht** gekennzeichnet. Ein inzwischen entfernter Eintrag lässt sich weiterhin über seine gespeicherte Jellyfin-ID zuordnen.
+
+## Episodentitel und Beschreibungen
+
+Unter **ShelfCheck → Episodentexte** Serien- oder gemischte Bibliotheken auswählen und die Einstellungen speichern. **Texte als Vorschau abrufen** fragt die in Jellyfin aktivierten Episoden-Metadatenanbieter in deren Bibliotheksreihenfolge ab. Für jedes Feld gilt: **Deutsch → Englisch → Originalsprache der Serie**. So kann beispielsweise der Titel auf Deutsch und die noch fehlende Beschreibung auf Englisch ergänzt werden. Leere Anbietertexte und generische Titel wie „Episode 1“ gelten nicht als Treffer.
+
+Standardmäßig ergänzt der Abgleich nur fehlende Beschreibungen sowie leere oder generische Titel wie „Folge 3“ und Titel, die dem Videodateinamen entsprechen. Mit **Auch vorhandene Titel und Beschreibungen … ersetzen** lassen sich bestehende Texte nach derselben Sprachreihenfolge neu abrufen. Vollständig gesperrte Episoden und einzeln gesperrte Felder bleiben geschützt. Filme und Seriennamen werden nicht geändert.
+
+Die Vorschau zeigt bisherige Werte, vorgeschlagene Texte, Anbieter und angefragte Sprache. **Vorschauänderungen übernehmen** schreibt ausschließlich diese Vorschläge, ohne einen zweiten Anbieterabruf. Geänderte Texte, Zuordnungen und Sperren sowie aktuelle Bibliotheksfreigaben werden vorher erneut geprüft. Bei Konflikten bleibt die Episode unverändert. Pfade, die auch zu abgewählten Bibliotheken gehören, sind ausgeschlossen. Vorhandene Bibliotheksscans werden abgewartet; Abrufe und Schreibvorgänge erfolgen nacheinander. **Abbrechen** stoppt weitere Arbeit, bereits gespeicherte Änderungen bleiben erhalten.
+
+Fehlt die Originalsprache im Serieneintrag, versucht ShelfCheck sie über die aktiven Serienanbieter zu ermitteln. Eine Tonspurensprache wird dafür nicht geraten. Anbieter können selbst Sprach-Fallbacks verwenden; die tatsächliche Übersetzung hängt von ihren Daten und Sprachangaben ab. Fehlen Identifikation, Staffel-/Episodennummer, passende Texte oder erreichbare Anbieter, sind Treffer auch mit Fallback nicht garantiert. Der Bericht weist fehlende Texte und Anbieterfehler aus, und vorhandene Werte bleiben bei ausbleibendem Ersatz erhalten.
+
+Einstellungen, letzte Vorschau und letzter Ergebnisbericht liegen unter `shelfcheck/episodes.db` und bleiben bei einem Neustart erhalten. Ein unterbrochener Lauf muss mit einer neuen Vorschau gestartet werden. Eine neue Vorschau ersetzt den letzten Bericht. Bei aktivierten NFO-Speichern kann Jellyfin die Änderungen auch dort ablegen; ein späterer regulärer Metadaten-Refresh kann die Texte erneut ändern. Dieser Abgleich wird manuell gestartet und ändert keine globalen Spracheinstellungen.
 
 ## Startseiten-Reihenfolge
 
