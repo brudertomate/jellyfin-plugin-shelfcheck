@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace ShelfCheck;
 
 public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store, ISeasonIdResolver resolver,
-    IHostApplicationLifetime lifetime, ILogger<SeasonIdAudit> logger) : IAsyncDisposable
+    IHostApplicationLifetime lifetime, ILogger<SeasonIdAudit> logger, SeasonIdOperationGate operations) : IAsyncDisposable
 {
     private readonly object _gate = new();
     private CancellationTokenSource? _cancel;
@@ -25,14 +25,14 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
         {
             Libraries = GetLibraries().Where(library => library.Eligible), Settings = store.Settings(),
             Run = store.Run(), Busy = _cancel is not null, History = store.History(), ReadOnly = true,
-            Environment = EnvironmentInfo()
+            Environment = EnvironmentInfo(), ExternalBusy = operations.Owner is not null && operations.Owner != "Audit"
         };
     }
     public string? Configure(SeasonIdSettings settings)
     {
         lock (_gate)
         {
-            if (_cancel is not null || store.Run() is { State: "Paused" }) return "Beende zuerst die laufende oder pausierte Staffel-ID-Prüfung.";
+            if (operations.Owner is not null || store.Run() is { State: "Paused" }) return "Beende zuerst die laufende oder pausierte Staffel-ID-Aktion.";
             if (settings.Libraries is null || settings.Libraries.Except(GetLibraries().Where(library => library.Eligible).Select(library => library.Id)).Any())
                 return "Mindestens eine Bibliothek ist nicht für diese Prüfung verfügbar.";
             store.Settings(settings with { Libraries = settings.Libraries.Distinct().Order().ToArray() }); return null;
@@ -57,9 +57,12 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
                 if (previous is { State: "Paused" }) return "Setze die pausierte Prüfung fort oder beende sie.";
                 run = new(Guid.NewGuid(), "Running", "Preparing", DateTime.UtcNow, DateTime.UtcNow, settings, scope.Key, EnvironmentInfo());
             }
-            store.Run(run); _abort = false;
+            var lease = operations.Acquire("Audit");
+            if (lease is null) return "Eine andere Staffel-ID-Aktion läuft bereits.";
+            try { store.Run(run); } catch { lease.Dispose(); throw; }
+            _abort = false;
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping); _cancel = cancel;
-            _worker = Task.Run(() => Work(run, scope, cancel)); return null;
+            _worker = Task.Run(async () => { try { await Work(run, scope, cancel); } finally { lease.Dispose(); } }); return null;
         }
     }
     public void Pause() { lock (_gate) _cancel?.Cancel(); }
@@ -200,6 +203,9 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
             season?.IndexNumber, season?.Path, series?.DisplayOrder, Sorted(series?.ProviderIds), Sorted(season?.ProviderIds), nfo, rejection, season?.IsLocked ?? false);
         return snapshot with { Fingerprint = SeasonIdRules.Fingerprint(snapshot) };
     }
+    public SeasonIdSnapshot Inspect(Guid id) => Capture(id, libraries.GetItemById(id) as Season, GetScope(store.Settings()));
+    public bool Compatible(SeasonIdRun run) => GetScope(store.Settings()).Key == run.Scope &&
+        string.Join('|', run.Environment.Split('|').Skip(1)) == string.Join('|', EnvironmentInfo().Split('|').Skip(1));
     private static Dictionary<string, string> Sorted(Dictionary<string, string>? values) => (values ?? []).OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
     private static string? RejectPath(string? path, Scope scope)

@@ -46,7 +46,7 @@ Fehlt die Originalsprache im Serieneintrag, versucht ShelfCheck sie über die ak
 
 Einstellungen, letzte Vorschau und letzter Ergebnisbericht liegen unter `shelfcheck/episodes.db` und bleiben bei einem Neustart erhalten. Ein unterbrochener Lauf muss mit einer neuen Vorschau gestartet werden. Eine neue Vorschau ersetzt den letzten Bericht. Bei aktivierten NFO-Speichern kann Jellyfin die Änderungen auch dort ablegen; ein späterer regulärer Metadaten-Refresh kann die Texte erneut ändern. Dieser Abgleich wird manuell gestartet und ändert keine globalen Spracheinstellungen.
 
-## Staffel-IDs prüfen (rein lesend)
+## Staffel-IDs prüfen und gezielt reparieren
 
 Unter **ShelfCheck → Staffel-IDs prüfen** Serien- oder gemischte Bibliotheken ausdrücklich auswählen, speichern und **Prüfung starten** wählen. Ohne Bibliotheksauswahl wird nichts verarbeitet. Die Funktion prüft ausschließlich vorhandene Staffeln; sie ändert keine Jellyfin-Kennungen, NFO-Dateien, Medien, Datumswerte, Bilder oder Benutzerzustände und startet keinen Metadaten-Refresh oder Datumsabgleich. Das separate Plugin „Serien-Updates“ wird nicht aufgerufen oder verändert.
 
@@ -64,7 +64,27 @@ TVDB muss in seiner Serienliste genau eine Staffel mit passender Nummer und Reih
 
 Einstellungen, Arbeitslisten, NFO-Prüfsummen und Berichte liegen getrennt vom Datumsabgleich unter `shelfcheck/season-ids.db`. Die letzten 20 Läufe sind im Dashboard auswählbar; ihre gespeicherten Ergebnisse bleiben bestehen. Anbieter, Ergebnis und Serie/Pfad lassen sich filtern. **Sichtbare Ergebnisse kopieren** kopiert die aktuelle Ergebnisseite einschließlich bisheriger Werte, ermittelter ID, Serienreferenz und Prüfnachweis.
 
-Diese Ausbaustufe enthält **keine Reparatur- oder Rücknahme-Endpunkte**. Vor einem späteren Schreibschritt sind eine gesonderte Auswahl und Freigabe, Sicherungen, ein gezielter NFO-/Kennungs-Schreibweg, Konfliktprüfung und Rücknahme erforderlich. Eine Prüfung ist keine Freigabe zur Änderung. Vor Produktivreparaturen müssen Server- und Plugin-Versionen der Zielinstanz geprüft werden.
+### Reparatur nach ausdrücklicher Auswahl
+
+Nach einer vollständigen Prüfung die bestätigten Staffeln über die Kontrollkästchen auswählen oder **Alle bestätigten Staffeln dieses Prüflaufs passend zur Serien-/Pfadsuche** verwenden. Bei einer gewählten Staffel werden alle bestätigten TVDB-/TMDB-Abweichungen zusammen behandelt, auch wenn gerade nur ein Anbieter angezeigt wird. **Reparaturvorschau erstellen** zeigt vor dem Start jede ausgewählte Staffel, ihre Kennungen und den NFO-Pfad. Erst **Ausgewählte Staffeln reparieren** startet die Änderung. Pro Lauf sind höchstens 5.000 Staffeln möglich; größere Auswahlen nach Serie oder Pfad eingrenzen. Eine Vorschau gilt 30 Minuten. Eine Prüfung allein erteilt keine Schreibfreigabe.
+
+Der Lauf arbeitet **Serie für Serie und darin nur die betroffenen Staffeln** ab. Episoden werden weder einzeln abgefragt noch aktualisiert. Es erfolgt kein rekursiver Serien-Refresh. Vor jedem Schreibschritt werden Bibliotheksfreigabe, Serienzuordnung, Metadatensperren, Kennungen, NFO-Prüfsumme und geschützte Staffelwerte erneut verglichen. Gemeinsam von mehreren Staffeln verwendete NFO-Pfade und geänderte Einträge werden nicht automatisch repariert.
+
+Der Ablauf pro Staffel:
+
+1. Original-NFO und bisherige Kennungen dauerhaft im Jellyfin-Datenverzeichnis unter `shelfcheck/season-repairs/<Lauf-ID>/` sichern; den Schreibschritt im separaten `journal.db` protokollieren.
+2. Die gesicherte NFO aus dem Staffelordner entfernen und ausschließlich die bestätigten falschen Staffel-Providerkennungen zurücksetzen. Serien- und Episodenkennungen bleiben erhalten.
+3. Die ausgewählten Kennungen über die aktiven Jellyfin-Staffelprovider mit bereinigten Suchdaten neu abrufen. Der Abruf muss die Vorschau weiterhin bestätigen. Anbieter-Caches können verwendet werden; dies ist keine vollständige Metadatenersetzung.
+4. Eine neue NFO mit den bestätigten Kennungen erstellen. Bei einer vorhandenen NFO bleiben die übrigen XML-Inhalte einschließlich Datums-, Bild- und Benutzerinformationen erhalten; sämtliche relevanten ID-Tags werden konsistent korrigiert. War keine NFO vorhanden, wird sie aus den vorhandenen Staffelwerten mit den neuen Kennungen erzeugt. Diese ausdrücklich gestartete Aktion schreibt die NFO selbst, ohne globale NFO-Einstellungen zu ändern.
+5. Ausschließlich die ausgewählten Staffel-Providerzuordnungen in Jellyfins Datenmodell speichern und Kennungen sowie NFO-Inhalt nachprüfen. Der Schreibadapter unterstützt Jellyfin **12.4.0.0**; er schreibt keine anderen Metadaten, Bilder oder Benutzerzustände und ruft keinen Datumsabgleich auf.
+
+Scheitert ein Abruf oder Schreibschritt, versucht ShelfCheck die eigenen Teiländerungen sofort zurückzunehmen. Enthalten Datei oder Eintrag inzwischen fremde Änderungen, werden sie nicht überschrieben; der Bericht meldet **Rücknahme erforderlich**, und die Sicherung bleibt erhalten. Der Lauf stoppt in diesem Fall zur Klärung. Dateisystem und Datenbank bilden keine gemeinsame atomare Transaktion; das dauerhafte Journal dokumentiert deshalb auch Zwischenschritte. Nach einem Serverneustart werden offene Schreibschritte niemals als erfolgreich behandelt.
+
+### Rücknahme und Fortsetzung
+
+Unter **Reparaturen und Rücknahme** den betreffenden Lauf auswählen und **Rücknahme eigener Änderungen vorbereiten** wählen. Die Vorschau zeigt die betroffenen Staffeln. Erst die gesonderte Bestätigung stellt die früheren Staffelkennungen und die gesicherte Original-NFO bytegenau wieder her. Eine ursprünglich fehlende NFO wird wieder entfernt. Eigene unvollständige Reset-Schritte können über denselben Weg wiederhergestellt werden. Fremde Änderungen an NFO, Kennungen oder Staffelmetadaten verhindern die automatische Rücknahme. Sicherungen werden nicht automatisch gelöscht.
+
+**Reparatur pausieren** bricht einen laufenden Anbieterabruf mit Wiederherstellung der gerade bearbeiteten Staffel ab; bereits abgeschlossene Staffeln bleiben erhalten. **Reparatur fortsetzen** bearbeitet anschließend nur offene Staffeln aus der gespeicherten Arbeitsliste. Ein unterbrochener Schreibschritt mit Status **Rücknahme erforderlich** muss zuerst wiederhergestellt werden. Die lesende Prüfung und die Reparatur laufen nicht gleichzeitig. Andere bestehende ShelfCheck-Funktionen und das separate Plugin „Serien-Updates“ werden durch die Reparatur nicht aufgerufen.
 
 ## Startseiten-Reihenfolge
 

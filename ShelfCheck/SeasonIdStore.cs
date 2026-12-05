@@ -27,6 +27,7 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
                     CREATE INDEX IF NOT EXISTS work_pending ON work(run,done);
                     CREATE INDEX IF NOT EXISTS work_capture ON work(run,captured);
                     CREATE INDEX IF NOT EXISTS work_verify ON work(run,done,series,number,item);
+                    CREATE INDEX IF NOT EXISTS work_nfo ON work(run,lower(json_extract(snapshot,'$.Nfo.Path')));
                     CREATE TABLE IF NOT EXISTS seen(run TEXT NOT NULL,item TEXT NOT NULL,series TEXT NOT NULL,number INTEGER,provider TEXT NOT NULL,value TEXT NOT NULL);
                     CREATE INDEX IF NOT EXISTS seen_ids ON seen(run,series,provider,value);
                     CREATE TABLE IF NOT EXISTS results(run TEXT NOT NULL,item TEXT NOT NULL,provider TEXT NOT NULL,status TEXT NOT NULL,search TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(run,item,provider));
@@ -182,6 +183,32 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
                 parameters.Concat(new (string, object)[] { ("$status", status ?? ""), ("$limit", limit), ("$offset", Math.Max(0, offset)) }).ToArray()))
             using (var reader = cmd.ExecuteReader()) while (reader.Read()) rows.Add(JsonSerializer.Deserialize<SeasonIdRow>(reader.GetString(0))!);
             return new(run, counts, rows, string.IsNullOrEmpty(status) ? counts.Values.Sum() : counts.GetValueOrDefault(status), Math.Max(0, offset));
+        }
+    }
+    public SeasonIdSnapshot? Snapshot(Guid run, Guid item)
+    {
+        lock (_gate)
+        {
+            using var db = Open(); using var cmd = Command(db, "SELECT snapshot FROM work WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", item.ToString("N")));
+            return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<SeasonIdSnapshot>(json) : null;
+        }
+    }
+    public bool SharedNfo(Guid run, string path)
+    {
+        lock (_gate)
+        {
+            using var db = Open(); using var cmd = Command(db, "SELECT COUNT(*) FROM work WHERE run=$run AND lower(json_extract(snapshot,'$.Nfo.Path'))=lower($path)",
+                ("$run", run.ToString("N")), ("$path", path)); return Convert.ToInt32(cmd.ExecuteScalar()) > 1;
+        }
+    }
+    public List<SeasonIdRow> Rows(Guid run, Guid item)
+    {
+        lock (_gate)
+        {
+            using var db = Open(); using var cmd = Command(db, "SELECT json FROM results WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", item.ToString("N")));
+            using var reader = cmd.ExecuteReader(); var rows = new List<SeasonIdRow>();
+            while (reader.Read()) rows.Add(JsonSerializer.Deserialize<SeasonIdRow>(reader.GetString(0))!);
+            return rows;
         }
     }
     private static void SaveRun(SqliteConnection db, SeasonIdRun run)

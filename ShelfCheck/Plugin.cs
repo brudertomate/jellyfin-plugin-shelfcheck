@@ -27,7 +27,8 @@ public sealed class Services : IPluginServiceRegistrator
             .AddSingleton<FindingActions>().AddSingleton<PosterFallback>().AddSingleton<PlaceholderIndex>()
             .AddSingleton<HomeOrderStore>().AddScoped<HomeOrderFilter>()
             .AddSingleton<EpisodeTextStore>().AddSingleton<EpisodeTextSync>()
-            .AddSingleton<SeasonIdStore>().AddSingleton<ISeasonIdResolver, SeasonIdProviders>().AddSingleton<SeasonIdAudit>();
+            .AddSingleton<SeasonIdStore>().AddSingleton<ISeasonIdResolver, SeasonIdProviders>().AddSingleton<SeasonIdAudit>()
+            .AddSingleton<SeasonIdOperationGate>().AddSingleton<SeasonRepairStore>().AddSingleton<ISeasonRepairAccess, SeasonRepairAccess>().AddSingleton<SeasonIdRepair>();
         services.Configure<MvcOptions>(options => options.Filters.AddService<HomeOrderFilter>());
     }
 }

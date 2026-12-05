@@ -70,7 +70,7 @@ public static class SeasonIdAuditChecks
         var paths=EpisodeProxy.Create<IApplicationPaths>((method,args)=>method.Name=="get_DataPath"?Path.Join(root,"Data"):throw new NotSupportedException(method.Name));
         var lifetime=EpisodeProxy.Create<IHostApplicationLifetime>((method,args)=>method.Name=="get_ApplicationStopping"?CancellationToken.None:throw new NotSupportedException(method.Name));
         var store=new SeasonIdStore(paths);var resolver=new FakeSeasonResolver();
-        await using var audit=new SeasonIdAudit(manager,store,resolver,lifetime,NullLogger<SeasonIdAudit>.Instance);
+        await using var audit=new SeasonIdAudit(manager,store,resolver,lifetime,NullLogger<SeasonIdAudit>.Instance,new SeasonIdOperationGate());
         Require(audit.Start() is not null,"Audit started without explicit library selection.");
         Require(audit.Configure(new([libraryId],true)) is null && audit.Start() is null,"Selected audit could not start.");
         Require(audit.Start() is not null && audit.Configure(new([])) is not null,"Concurrent audit/configuration was allowed.");
@@ -107,7 +107,7 @@ public static class SeasonIdAuditChecks
         for(var attempt=0;attempt<100&&store.Run()?.State!="Waiting";attempt++)await Task.Delay(5);
         Require(store.Run()?.State=="Waiting","Audit did not wait for an existing library scan.");
         audit.Abort();await Finished(audit);Require(store.Run()?.State=="Stopped" && audit.Start(true) is not null,"Aborted audit was silently resumed.");
-        Require(typeof(SeasonIdController).GetMethods().All(method=>!new[]{"Apply","Repair","Undo"}.Contains(method.Name)),"Read-only milestone exposed repair endpoints.");
+        Require(typeof(SeasonIdAudit).GetMethods().All(method=>!new[]{"Apply","Repair","Undo"}.Contains(method.Name)),"Read-only audit acquired implicit repair actions.");
     }
     private static async Task Finished(SeasonIdAudit audit)
     {

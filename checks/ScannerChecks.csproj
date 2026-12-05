@@ -11,6 +11,7 @@
     <PackageReference Include="Jellyfin.Controller" Version="12.4.0" />
     <PackageReference Include="Moq" Version="4.20.72" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.14" />
     <Compile Include="../ShelfCheck/DateRunStore.cs" Link="DateRunStore.cs" />
     <Compile Include="../ShelfCheck/Scanner.cs" Link="Scanner.cs" />
     <Compile Include="../ShelfCheck/Report.cs" Link="Report.cs" />
@@ -28,6 +29,12 @@
     <Compile Include="../ShelfCheck/SeasonIdProviders.cs" Link="SeasonIdProviders.cs" />
     <Compile Include="../ShelfCheck/SeasonIdAudit.cs" Link="SeasonIdAudit.cs" />
     <Compile Include="../ShelfCheck/SeasonIdController.cs" Link="SeasonIdController.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdOperationGate.cs" Link="SeasonIdOperationGate.cs" />
+    <Compile Include="../ShelfCheck/SeasonRepairModels.cs" Link="SeasonRepairModels.cs" />
+    <Compile Include="../ShelfCheck/SeasonRepairAccess.cs" Link="SeasonRepairAccess.cs" />
+    <Compile Include="../ShelfCheck/SeasonRepairFiles.cs" Link="SeasonRepairFiles.cs" />
+    <Compile Include="../ShelfCheck/SeasonRepairStore.cs" Link="SeasonRepairStore.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdRepair.cs" Link="SeasonIdRepair.cs" />
     <EmbeddedResource Include="../ShelfCheck/Assets/*.png" LogicalName="ShelfCheck.Assets.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

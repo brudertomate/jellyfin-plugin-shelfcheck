@@ -229,7 +229,7 @@
     </section>
     <section data-panel="seasonids" hidden>
       <h2>Staffel-IDs prüfen</h2>
-      <p><strong>Rein lesende Prüfung und Vorschau.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und vorhandenen season.nfo-Dateien. Diese Funktion ändert keine Kennungen, NFO-Dateien oder anderen Metadaten.</p>
+      <p><strong>Prüfung bleibt rein lesend.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und season.nfo-Dateien. Eine Reparatur erfolgt erst nach gesonderter Auswahl, Vorschau und Bestätigung. Es werden ausschließlich Staffeln verarbeitet; Episoden werden nicht geprüft oder aktualisiert.</p>
       <details class="sc-card">
         <summary data-season="selection-summary">Bibliotheken für die Prüfung</summary>
         <fieldset data-season="libraries"><legend>Serien und gemischte Bibliotheken ausdrücklich auswählen</legend></fieldset>
@@ -253,7 +253,13 @@
         <h2>Prüfbericht</h2>
         <label>Lauf <select is="emby-select" data-season="history"></select></label>
         <p data-season="counts"></p>
-        <p>„Bestätigte Abweichung“ bedeutet: Die vorhandene Kennung passt nicht zur eindeutig ermittelten Staffel der gespeicherten Serie. Dies ist ein Vorschlag, keine ausgeführte Reparatur. Nicht extern geprüfte Einträge gelten nicht als bestätigt korrekt. Ein späterer Reparaturschritt benötigt eine eigene Freigabe.</p>
+        <p>„Bestätigte Abweichung“ bedeutet: Die vorhandene Kennung passt nicht zur eindeutig ermittelten Staffel der gespeicherten Serie. Nicht extern geprüfte Einträge gelten nicht als bestätigt korrekt. Für eine gewählte Staffel werden alle bestätigten TVDB-/TMDB-Abweichungen zusammen repariert.</p>
+        <div class="sc-card">
+          <label><input type="checkbox" data-season="repair-all"> Alle bestätigten Staffeln dieses Prüflaufs passend zur Serien-/Pfadsuche auswählen (unabhängig vom Anbieter- und Ergebnisfilter)</label>
+          <p data-season="selected-count">0 Staffeln ausgewählt</p>
+          <button is="emby-button" class="raised" data-season="repair-preview" disabled>Reparaturvorschau erstellen …</button>
+          <button is="emby-button" class="raised" data-season="clear-selection">Auswahl aufheben</button>
+        </div>
         <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1em 0">
           <label>Ergebnis <select is="emby-select" data-season="filter">
             <option value="">Alle Ergebnisse</option><option value="VerifiedWrong">Bestätigte Abweichung</option>
@@ -269,13 +275,35 @@
         <p role="status" data-season="note"></p>
         <textarea data-season="copytext" rows="8" readonly hidden style="width:100%" aria-label="Sichtbare Ergebnisse zum Kopieren"></textarea>
         <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
-          <thead><tr><th>Serie / Staffel</th><th>Anbieter</th><th>Jellyfin / NFO bisher</th><th>Ermittelte Staffel-ID</th><th>Ergebnis und Nachweis</th></tr></thead>
+          <thead><tr><th>Serie / Staffel und Auswahl</th><th>Anbieter</th><th>Jellyfin / NFO bisher</th><th>Ermittelte Staffel-ID</th><th>Ergebnis und Nachweis</th></tr></thead>
           <tbody data-season="rows"></tbody>
         </table></div>
         <p data-season="range" aria-live="polite"></p>
         <button is="emby-button" class="raised" data-season="back">Zurück</button>
         <button is="emby-button" class="raised" data-season="next">Weiter</button>
       </section>
+      <section class="sc-card" data-season="repair-report" hidden>
+        <h2>Reparaturen und Rücknahme</h2>
+        <label>Lauf <select is="emby-select" data-season="repair-history"></select></label>
+        <p role="status" data-season="repair-status"></p>
+        <p data-season="repair-counts"></p>
+        <button is="emby-button" class="raised" data-season="repair-pause" hidden>Reparatur pausieren</button>
+        <button is="emby-button" class="raised" data-season="repair-resume" hidden>Reparatur fortsetzen</button>
+        <button is="emby-button" class="raised" data-season="repair-abort" hidden>Lauf beenden</button>
+        <button is="emby-button" class="raised" data-season="undo-preview" hidden>Rücknahme eigener Änderungen vorbereiten …</button>
+        <pre data-season="repair-log" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+        <p data-season="repair-range"></p>
+        <button is="emby-button" class="raised" data-season="repair-back">Zurück</button>
+        <button is="emby-button" class="raised" data-season="repair-next">Weiter</button>
+      </section>
+      <dialog data-season="repair-dialog">
+        <h2 data-season="repair-title">Reparaturvorschau</h2>
+        <p data-season="repair-description"></p>
+        <textarea data-season="repair-paths" rows="12" readonly style="width:100%" aria-label="Ausgewählte Staffeln und Kennungen"></textarea>
+        <p>Sicherungen liegen im Jellyfin-Datenverzeichnis unter shelfcheck/season-repairs. Zwischenzeitlich geänderte Einträge werden ausgelassen. Ein Anbieter- oder Schreibfehler führt zur Wiederherstellung; unvollständige Schritte werden gesondert gemeldet.</p>
+        <button is="emby-button" class="raised" data-season="repair-close">Zurück</button>
+        <button is="emby-button" class="raised button-submit" data-season="repair-confirm">Ausgewählte Staffeln reparieren</button>
+      </dialog>
     </section>
     <section data-panel="order" hidden>
       <h2>Kürzlich hinzugefügt</h2>
@@ -1115,22 +1143,32 @@
     const states = {Running:'Läuft',Waiting:'Wartet auf Bibliotheksscan',Completed:'Abgeschlossen',Paused:'Pausiert',Stopped:'Beendet'};
     const phases = {Preparing:'Arbeitsliste vorbereiten',Collecting:'Bestand und NFOs lesen',Verifying:'Zuordnungen prüfen'};
     let visible=false,generation=0,timer,typing,changing=false,loaded=false,data,report,saved='',offset=0,runId=null;
+    let repairData,repairReport,repairId=null,repairOffset=0,plan;
+    const selected=new Set();
+    const repairLabels={Pending:'Offen',Writing:'Schreibt',Changed:'Repariert',Restored:'Wiederhergestellt',Failed:'Fehlgeschlagen',Conflict:'Konflikt',RecoveryRequired:'Rücknahme erforderlich'};
     const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input=>input.value).sort(),VerifyAll:ui('all').checked});
     const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),VerifyAll:value.VerifyAll});
     function controls() {
-      const dirty=loaded&&key(settings())!==saved,busy=!!data?.Busy,paused=data?.Run?.State==='Paused',blocked=busy||paused||changing;
+      const dirty=loaded&&key(settings())!==saved,busy=!!data?.Busy,paused=data?.Run?.State==='Paused',blocked=busy||paused||changing||!!repairData?.Busy||!!data?.ExternalBusy;
       ui('libraries').disabled=blocked;ui('all').disabled=blocked;ui('save').disabled=!dirty||blocked;
       ui('start').disabled=!loaded||blocked||dirty||!settings().Libraries.length;
       ui('pause').hidden=!busy;ui('resume').hidden=!paused||busy;ui('abort').hidden=!busy&&!paused;
       for(const name of ['pause','resume','abort'])ui(name).disabled=changing;
       ui('selection-summary').textContent='Bibliotheken für die Prüfung · '+settings().Libraries.length+' ausgewählt';
       ui('settings-note').textContent=dirty?'Auswahl vor dem Start speichern.':'';
+      ui('selected-count').textContent=ui('repair-all').checked?'Alle bestätigten Staffeln passend zur Serien-/Pfadsuche':selected.size+' Staffeln ausgewählt';
+      ui('repair-preview').disabled=blocked||dirty||!report?.Run||report.Run.State!=='Completed'||(!selected.size&&!ui('repair-all').checked);
+      ui('repair-all').disabled=blocked;
+      const repairBusy=!!repairData?.Busy,repairPaused=repairReport?.Run?.State==='Paused';
+      ui('repair-pause').hidden=!repairBusy;ui('repair-resume').hidden=!repairPaused||repairBusy;ui('repair-abort').hidden=!repairPaused&&!repairBusy;
+      ui('undo-preview').hidden=!repairReport||!((repairReport.Counts?.Changed||0)+(repairReport.Counts?.RecoveryRequired||0));
+      for(const name of ['repair-pause','repair-resume','repair-abort','undo-preview'])ui(name).disabled=changing||busy||(name==='undo-preview'&&repairBusy);
     }
     function cell(text) {const td=document.createElement('td');td.textContent=text??'';return td;}
     async function refresh(current) {
       try {
-        const next=await ApiClient.getJSON(url());if(!visible||current!==generation)return;
-        data=next;
+        const [next,nextRepairs]=await Promise.all([ApiClient.getJSON(url()),ApiClient.getJSON(url('/Repairs'))]);if(!visible||current!==generation)return;
+        data=next;repairData=nextRepairs;
         if(!loaded){page.renderLibraryGroups(ui('libraries'),data.Libraries,item=>data.Settings.Libraries.includes(item.Id),controls);
           ui('all').checked=data.Settings.VerifyAll;saved=key(data.Settings);loaded=true;}
         const run=data.Run;
@@ -1147,6 +1185,12 @@
         ui('counts').textContent=Object.entries(result.Counts).map(([name,count])=>(labels[name]||name)+': '+count).join(' · ');
         ui('rows').replaceChildren(...result.Items.map(row=>{
           const entry=cell(''),link=document.createElement('a');link.textContent=row.SeriesName+' · '+row.Name+' (Staffel '+(row.Number??'?')+')';
+          if(row.Status==='VerifiedWrong'){
+            const check=document.createElement('input');check.type='checkbox';check.checked=selected.has(row.Id);check.disabled=!!data.Busy||!!repairData.Busy||ui('repair-all').checked;
+            check.setAttribute('aria-label','Staffel auswählen: '+row.SeriesName+' '+row.Name);
+            check.onchange=()=>{if(check.checked)selected.add(row.Id);else selected.delete(row.Id);ui('rows').querySelectorAll('input[data-item="'+row.Id+'"]').forEach(input=>input.checked=check.checked);controls();};
+            check.dataset.item=row.Id;entry.append(check);
+          }
           link.href='#/details?id='+encodeURIComponent(row.Id)+'&serverId='+encodeURIComponent(ApiClient.serverId());entry.append(link);
           const path=document.createElement('p');path.className='sc-path';path.textContent=row.Path||'';entry.append(path);
           const before=cell('Jellyfin: '+(row.CurrentId||'—'));
@@ -1158,20 +1202,35 @@
         }));
         ui('range').textContent=result.Total?(offset+1)+'–'+(offset+result.Items.length)+' von '+result.Total:'Keine Ergebnisse für diesen Filter.';
         ui('back').disabled=offset===0;ui('next').disabled=offset+result.Items.length>=result.Total;
+        ui('repair-report').hidden=!repairData.Run;
+        if(repairData.Run){
+          if(repairId&&!repairData.History.some(item=>item.Id===repairId))repairId=null;
+          ui('repair-history').replaceChildren(...repairData.History.map(item=>new Option(new Date(item.CreatedUtc).toLocaleString('de-DE')+' · '+(item.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[item.State]||item.State),item.Id)));
+          ui('repair-history').value=repairId||repairData.Run.Id;
+          const details=await ApiClient.getJSON(url('/Repairs/'+(repairId||repairData.Run.Id),{offset:repairOffset}));if(!visible||current!==generation)return;
+          repairReport=details;const job=repairData.Run;
+          ui('repair-status').textContent=(job.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[job.State]||job.State)+' · '+job.Done+'/'+job.Total+(job.Current?' · '+job.Current:'')+(job.Message?' · '+job.Message:'');
+          ui('repair-counts').textContent=Object.entries(details.Counts).map(([name,count])=>(repairLabels[name]||name)+': '+count).join(' · ');
+          ui('repair-log').textContent=details.Items.map(row=>(repairLabels[row.Status]||row.Status)+' · '+row.SeriesName+' · '+row.Name+'\n'+
+            Object.entries(row.Expected).map(([provider,value])=>provider+': '+(row.Before.Ids[provider]||'—')+' → '+value).join(' · ')+'\n'+row.NfoPath+(row.Detail?'\n'+row.Detail:'')).join('\n\n');
+          ui('repair-range').textContent=details.Total?(repairOffset+1)+'–'+(repairOffset+details.Items.length)+' von '+details.Total:'';
+          ui('repair-back').disabled=repairOffset===0;ui('repair-next').disabled=repairOffset+details.Items.length>=details.Total;
+        }
+        controls();
       }catch(error){if(visible&&current===generation)ui('error').textContent='Staffel-ID-Prüfung konnte nicht geladen werden. '+(error.message||error.statusText||'');}
       finally{if(visible&&current===generation){clearTimeout(timer);timer=setTimeout(()=>refresh(current),3000);}}
     }
     async function action(path,type='POST',payload) {
       if(changing)return;changing=true;controls();ui('error').textContent='';
       try{await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload?JSON.stringify(payload):undefined});
-        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;ui('filter').value='';}}
+        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;selected.clear();ui('repair-all').checked=false;ui('filter').value='';}}
       catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Die Aktion konnte nicht gestartet werden.';}
       finally{changing=false;controls();clearTimeout(timer);if(visible)refresh(++generation);}
     }
     function reload(){offset=0;clearTimeout(timer);if(visible)refresh(++generation);}
     ui('all').onchange=controls;ui('save').onclick=()=>action('/Settings','PUT',settings());
     for(const [name,path] of [['start','Start'],['pause','Pause'],['resume','Resume'],['abort','Abort']])ui(name).onclick=()=>action('/'+path);
-    ui('history').onchange=()=>{runId=ui('history').value||null;reload();};ui('filter').onchange=reload;ui('provider').onchange=reload;
+    ui('history').onchange=()=>{runId=ui('history').value||null;selected.clear();ui('repair-all').checked=false;reload();};ui('filter').onchange=reload;ui('provider').onchange=reload;
     ui('search').oninput=()=>{clearTimeout(typing);typing=setTimeout(reload,300);};
     ui('back').onclick=()=>{offset=Math.max(0,offset-50);clearTimeout(timer);refresh(++generation);};
     ui('next').onclick=()=>{offset+=50;clearTimeout(timer);refresh(++generation);};
@@ -1184,6 +1243,29 @@
       try{await navigator.clipboard.writeText(text);ui('note').textContent='Sichtbare Ergebnisse kopiert.';}
       catch{ui('copytext').hidden=false;ui('copytext').value=text;ui('copytext').focus();ui('copytext').select();}
     };
+    async function prepareRepair(undo=false){
+      changing=true;controls();ui('error').textContent='';
+      try{
+        const path=undo?'/Repairs/'+repairReport.Run.Id+'/UndoPreview':'/Repairs/Preview';
+        const response=await ApiClient.fetch({url:url(path),type:'POST',contentType:'application/json',data:undo?undefined:JSON.stringify({AuditRun:report.Run.Id,Ids:[...selected],AllMatching:ui('repair-all').checked,Search:ui('search').value})});
+        plan=await response.json();repairId=plan.Run.Id;repairOffset=0;
+        ui('repair-title').textContent=undo?'Rücknahmevorschau':'Reparaturvorschau';
+        ui('repair-description').textContent=plan.Total+' Staffeln. '+(undo?'Stellt ausschließlich eigene Kennungsänderungen und gesicherte Original-NFOs wieder her.':'Verarbeitet Serie für Serie: Original-NFO sichern und aus dem Ordner nehmen, bestätigte Staffelkennungen zurücksetzen, über die Staffelprovider neu abrufen und eine neue NFO mit den bestätigten Kennungen erstellen. Alle übrigen NFO-Inhalte bleiben erhalten; bei fehlender NFO wird eine neue aus vorhandenen Staffelwerten erzeugt. Episoden werden nicht aktualisiert.');
+        ui('repair-paths').value=plan.Items.map(row=>row.SeriesName+' · '+row.Name+'\n'+Object.entries(row.Expected).map(([key,value])=>key+': '+(row.Before.Ids[key]||'—')+' → '+value).join(' · ')+'\n'+row.NfoPath).join('\n\n');
+        ui('repair-confirm').textContent=undo?'Eigene Änderungen zurücknehmen':'Ausgewählte Staffeln reparieren';ui('repair-dialog').showModal();
+      }catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Vorschau konnte nicht erstellt werden.';}
+      finally{changing=false;controls();}
+    }
+    ui('repair-all').onchange=()=>{ui('rows').querySelectorAll('input').forEach(input=>input.disabled=ui('repair-all').checked);controls();};
+    ui('repair-preview').onclick=()=>prepareRepair();ui('undo-preview').onclick=()=>prepareRepair(true);
+    ui('clear-selection').onclick=()=>{selected.clear();ui('repair-all').checked=false;reload();};
+    ui('repair-close').onclick=()=>ui('repair-dialog').close();
+    ui('repair-confirm').onclick=()=>{if(!plan)return;ui('repair-dialog').close();action('/Repairs/'+plan.Run.Id+'/Start');};
+    ui('repair-pause').onclick=()=>action('/Repairs/Pause');ui('repair-abort').onclick=()=>action('/Repairs/Abort');
+    ui('repair-resume').onclick=()=>action('/Repairs/'+repairReport.Run.Id+'/Resume');
+    ui('repair-history').onchange=()=>{repairId=ui('repair-history').value;repairOffset=0;reload();};
+    ui('repair-back').onclick=()=>{repairOffset=Math.max(0,repairOffset-50);reload();};
+    ui('repair-next').onclick=()=>{repairOffset+=50;reload();};
     function show(){if(visible||panel.hidden)return;visible=true;loaded=false;clearTimeout(timer);refresh(++generation);}
     function hide(){visible=false;++generation;clearTimeout(timer);clearTimeout(typing);}
     page.addEventListener('shelfcheckpane',()=>{if(panel.hidden)hide();else show();});
