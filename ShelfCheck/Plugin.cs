@@ -14,7 +14,7 @@ public sealed class Plugin(IApplicationPaths paths, IXmlSerializer serializer)
 {
     public override string Name => "ShelfCheck";
     public override Guid Id => new("787553a2-52ba-476a-8393-8c5d2fe89ce5");
-    public override string Description => "Prüft den Medienbestand, gleicht Datumswerte ab und ergänzt Episodentitel und Beschreibungen.";
+    public override string Description => "Prüft Medienbestand und Staffelkennungen, gleicht Datumswerte ab und ergänzt Episodentexte.";
     public IEnumerable<PluginPageInfo> GetPages() =>
         [new() { Name = Name, EmbeddedResourcePath = "ShelfCheck.Dashboard.html", EnableInMainMenu = true, MenuIcon = "fact_check" }];
 }
@@ -26,7 +26,8 @@ public sealed class Services : IPluginServiceRegistrator
         services.AddSingleton<ReportStore>().AddSingleton<ScanControl>().AddSingleton<DateRunStore>().AddSingleton<DateSync>()
             .AddSingleton<FindingActions>().AddSingleton<PosterFallback>().AddSingleton<PlaceholderIndex>()
             .AddSingleton<HomeOrderStore>().AddScoped<HomeOrderFilter>()
-            .AddSingleton<EpisodeTextStore>().AddSingleton<EpisodeTextSync>();
+            .AddSingleton<EpisodeTextStore>().AddSingleton<EpisodeTextSync>()
+            .AddSingleton<SeasonIdStore>().AddSingleton<ISeasonIdResolver, SeasonIdProviders>().AddSingleton<SeasonIdAudit>();
         services.Configure<MvcOptions>(options => options.Filters.AddService<HomeOrderFilter>());
     }
 }

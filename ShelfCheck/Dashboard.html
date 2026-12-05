@@ -51,6 +51,7 @@
       <button is="emby-button" class="raised button-submit" data-pane="files" aria-pressed="true">Dateibestand</button>
       <button is="emby-button" class="raised" data-pane="dates" aria-pressed="false">Datumsabgleich</button>
       <button is="emby-button" class="raised" data-pane="episodes" aria-pressed="false">Episodentexte</button>
+      <button is="emby-button" class="raised" data-pane="seasonids" aria-pressed="false">Staffel-IDs prüfen</button>
       <button is="emby-button" class="raised" data-pane="order" aria-pressed="false">Startseiten-Reihenfolge</button>
     </nav>
     <section data-panel="files">
@@ -224,6 +225,56 @@
         <p data-episode="range" aria-live="polite"></p>
         <button is="emby-button" class="raised" data-episode="back">Zurück</button>
         <button is="emby-button" class="raised" data-episode="next">Weiter</button>
+      </section>
+    </section>
+    <section data-panel="seasonids" hidden>
+      <h2>Staffel-IDs prüfen</h2>
+      <p><strong>Rein lesende Prüfung und Vorschau.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und vorhandenen season.nfo-Dateien. Diese Funktion ändert keine Kennungen, NFO-Dateien oder anderen Metadaten.</p>
+      <details class="sc-card">
+        <summary data-season="selection-summary">Bibliotheken für die Prüfung</summary>
+        <fieldset data-season="libraries"><legend>Serien und gemischte Bibliotheken ausdrücklich auswählen</legend></fieldset>
+        <label style="display:block;margin:1em 0"><input type="checkbox" data-season="all"> Auch lokal unauffällige Staffelkennungen beim Anbieter prüfen (mehr Anfragen)</label>
+        <p>Standardmäßig werden nur lokale Verdachtsfälle extern geprüft. Gleiche Zahlen sind zunächst ein Verdacht. Die Zuordnung wird anhand von Serie, Staffelnummer und Reihenfolge geprüft. Fehlende Anbieter, nicht unterstützte Versionen und unklare Reihenfolgen werden ausgewiesen.</p>
+        <button is="emby-button" class="raised" data-season="save" disabled>Auswahl speichern</button>
+        <p data-season="settings-note" role="status"></p>
+      </details>
+      <div class="sc-card">
+        <button is="emby-button" class="raised button-submit" data-season="start" disabled>Prüfung starten</button>
+        <button is="emby-button" class="raised" data-season="pause" hidden>Pause</button>
+        <button is="emby-button" class="raised button-submit" data-season="resume" hidden>Fortsetzen</button>
+        <button is="emby-button" class="raised" data-season="abort" hidden>Prüfung beenden</button>
+        <p role="status" data-season="status">Wird geladen …</p>
+        <progress data-season="progress" max="100" value="0" hidden></progress>
+        <p class="sc-path" data-season="current"></p>
+        <p class="sc-path" data-season="environment"></p>
+      </div>
+      <p role="alert" data-season="error"></p>
+      <section data-season="report" hidden>
+        <h2>Prüfbericht</h2>
+        <label>Lauf <select is="emby-select" data-season="history"></select></label>
+        <p data-season="counts"></p>
+        <p>„Bestätigte Abweichung“ bedeutet: Die vorhandene Kennung passt nicht zur eindeutig ermittelten Staffel der gespeicherten Serie. Dies ist ein Vorschlag, keine ausgeführte Reparatur. Nicht extern geprüfte Einträge gelten nicht als bestätigt korrekt. Ein späterer Reparaturschritt benötigt eine eigene Freigabe.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1em 0">
+          <label>Ergebnis <select is="emby-select" data-season="filter">
+            <option value="">Alle Ergebnisse</option><option value="VerifiedWrong">Bestätigte Abweichung</option>
+            <option value="Suspect">Lokaler Verdacht</option><option value="Correct">Bestätigt passend</option>
+            <option value="NotChecked">Nicht extern geprüft</option><option value="Missing">Kennung fehlt</option>
+            <option value="Unclear">Unklar / widersprüchlich</option><option value="Unavailable">Anbieter / Zuordnung nicht verfügbar</option>
+            <option value="ProviderError">Anbieterfehler</option><option value="Conflict">Zwischenzeitlich geändert</option><option value="Skipped">Übersprungen</option>
+          </select></label>
+          <label>Anbieter <select is="emby-select" data-season="provider"><option value="">TVDB und TMDB</option><option value="Tvdb">TVDB</option><option value="Tmdb">TMDB</option></select></label>
+          <label>Serie oder Pfad <input is="emby-input" type="search" data-season="search"></label>
+        </div>
+        <button is="emby-button" class="raised" data-season="copy">Sichtbare Ergebnisse kopieren</button>
+        <p role="status" data-season="note"></p>
+        <textarea data-season="copytext" rows="8" readonly hidden style="width:100%" aria-label="Sichtbare Ergebnisse zum Kopieren"></textarea>
+        <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
+          <thead><tr><th>Serie / Staffel</th><th>Anbieter</th><th>Jellyfin / NFO bisher</th><th>Ermittelte Staffel-ID</th><th>Ergebnis und Nachweis</th></tr></thead>
+          <tbody data-season="rows"></tbody>
+        </table></div>
+        <p data-season="range" aria-live="polite"></p>
+        <button is="emby-button" class="raised" data-season="back">Zurück</button>
+        <button is="emby-button" class="raised" data-season="next">Weiter</button>
       </section>
     </section>
     <section data-panel="order" hidden>
@@ -1053,6 +1104,91 @@
     page.addEventListener('shelfcheckpane',() => {if(panel.hidden)hide();else show();});
     for (const event of ['viewshow','pageshow']) page.addEventListener(event,show);
     for (const event of ['viewhide','pagehide']) page.addEventListener(event,hide);
+  })();
+  (function () {
+    const pages = document.querySelectorAll('#shelfCheckPage'), page = pages[pages.length - 1];
+    const panel = page.querySelector('[data-panel=seasonids]');
+    const ui = name => panel.querySelector('[data-season=' + name + ']');
+    const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/SeasonIds' + path, params);
+    const labels = {VerifiedWrong:'Bestätigte Abweichung',Suspect:'Lokaler Verdacht',Correct:'Bestätigt passend',NotChecked:'Nicht extern geprüft',
+      Missing:'Kennung fehlt',Unclear:'Unklar / widersprüchlich',Unavailable:'Anbieter / Zuordnung nicht verfügbar',ProviderError:'Anbieterfehler',Conflict:'Zwischenzeitlich geändert',Skipped:'Übersprungen'};
+    const states = {Running:'Läuft',Waiting:'Wartet auf Bibliotheksscan',Completed:'Abgeschlossen',Paused:'Pausiert',Stopped:'Beendet'};
+    const phases = {Preparing:'Arbeitsliste vorbereiten',Collecting:'Bestand und NFOs lesen',Verifying:'Zuordnungen prüfen'};
+    let visible=false,generation=0,timer,typing,changing=false,loaded=false,data,report,saved='',offset=0,runId=null;
+    const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input=>input.value).sort(),VerifyAll:ui('all').checked});
+    const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),VerifyAll:value.VerifyAll});
+    function controls() {
+      const dirty=loaded&&key(settings())!==saved,busy=!!data?.Busy,paused=data?.Run?.State==='Paused',blocked=busy||paused||changing;
+      ui('libraries').disabled=blocked;ui('all').disabled=blocked;ui('save').disabled=!dirty||blocked;
+      ui('start').disabled=!loaded||blocked||dirty||!settings().Libraries.length;
+      ui('pause').hidden=!busy;ui('resume').hidden=!paused||busy;ui('abort').hidden=!busy&&!paused;
+      for(const name of ['pause','resume','abort'])ui(name).disabled=changing;
+      ui('selection-summary').textContent='Bibliotheken für die Prüfung · '+settings().Libraries.length+' ausgewählt';
+      ui('settings-note').textContent=dirty?'Auswahl vor dem Start speichern.':'';
+    }
+    function cell(text) {const td=document.createElement('td');td.textContent=text??'';return td;}
+    async function refresh(current) {
+      try {
+        const next=await ApiClient.getJSON(url());if(!visible||current!==generation)return;
+        data=next;
+        if(!loaded){page.renderLibraryGroups(ui('libraries'),data.Libraries,item=>data.Settings.Libraries.includes(item.Id),controls);
+          ui('all').checked=data.Settings.VerifyAll;saved=key(data.Settings);loaded=true;}
+        const run=data.Run;
+        ui('status').textContent=run?(states[run.State]||run.State)+' · '+(phases[run.Phase]||run.Phase)+' · Bestand '+run.Captured+'/'+run.Total+
+          ' · Staffeln geprüft '+run.Done+'/'+run.Total+(run.Message?' · '+run.Message:''):'Noch keine Prüfung gestartet.';
+        ui('current').textContent=run?.Current||'';ui('environment').textContent=data.Environment||'';
+        ui('progress').hidden=!data.Busy;ui('progress').value=run?.Total?50*(run.Captured+run.Done)/run.Total:0;
+        ui('history').replaceChildren(...data.History.map(item=>new Option(new Date(item.StartedUtc).toLocaleString('de-DE')+' · '+(states[item.State]||item.State),item.Id)));
+        if(runId&&!data.History.some(item=>item.Id===runId))runId=null;
+        ui('history').value=runId||run?.Id||'';ui('report').hidden=!run;
+        controls();
+        const result=await ApiClient.getJSON(url('/Report',{run:runId||undefined,status:ui('filter').value,provider:ui('provider').value,search:ui('search').value,offset}));
+        if(!visible||current!==generation)return;report=result;
+        ui('counts').textContent=Object.entries(result.Counts).map(([name,count])=>(labels[name]||name)+': '+count).join(' · ');
+        ui('rows').replaceChildren(...result.Items.map(row=>{
+          const entry=cell(''),link=document.createElement('a');link.textContent=row.SeriesName+' · '+row.Name+' (Staffel '+(row.Number??'?')+')';
+          link.href='#/details?id='+encodeURIComponent(row.Id)+'&serverId='+encodeURIComponent(ApiClient.serverId());entry.append(link);
+          const path=document.createElement('p');path.className='sc-path';path.textContent=row.Path||'';entry.append(path);
+          const before=cell('Jellyfin: '+(row.CurrentId||'—'));
+          for(const value of row.NfoValues){const line=document.createElement('p');line.textContent='NFO '+value.Tag+': '+value.Value;before.append(line);}
+          const outcome=cell(labels[row.Status]||row.Status),detail=document.createElement('p');detail.textContent=row.Detail;outcome.append(detail);
+          const evidence=document.createElement('small');evidence.textContent='Reihenfolge: '+(row.Order||'Anbieterstandard')+(row.Version?' · Anbieter '+row.Version:'');outcome.append(evidence);
+          const tr=document.createElement('tr');[entry,cell(row.Provider.toUpperCase()+' · Serien-ID: '+(row.SeriesProviderId||'—')),before,cell(row.ExpectedId||'—'),outcome].forEach((td,index)=>{
+            td.dataset.label=['Serie / Staffel','Anbieter','Jellyfin / NFO bisher','Ermittelte Staffel-ID','Ergebnis und Nachweis'][index];tr.append(td);});return tr;
+        }));
+        ui('range').textContent=result.Total?(offset+1)+'–'+(offset+result.Items.length)+' von '+result.Total:'Keine Ergebnisse für diesen Filter.';
+        ui('back').disabled=offset===0;ui('next').disabled=offset+result.Items.length>=result.Total;
+      }catch(error){if(visible&&current===generation)ui('error').textContent='Staffel-ID-Prüfung konnte nicht geladen werden. '+(error.message||error.statusText||'');}
+      finally{if(visible&&current===generation){clearTimeout(timer);timer=setTimeout(()=>refresh(current),3000);}}
+    }
+    async function action(path,type='POST',payload) {
+      if(changing)return;changing=true;controls();ui('error').textContent='';
+      try{await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload?JSON.stringify(payload):undefined});
+        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;ui('filter').value='';}}
+      catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Die Aktion konnte nicht gestartet werden.';}
+      finally{changing=false;controls();clearTimeout(timer);if(visible)refresh(++generation);}
+    }
+    function reload(){offset=0;clearTimeout(timer);if(visible)refresh(++generation);}
+    ui('all').onchange=controls;ui('save').onclick=()=>action('/Settings','PUT',settings());
+    for(const [name,path] of [['start','Start'],['pause','Pause'],['resume','Resume'],['abort','Abort']])ui(name).onclick=()=>action('/'+path);
+    ui('history').onchange=()=>{runId=ui('history').value||null;reload();};ui('filter').onchange=reload;ui('provider').onchange=reload;
+    ui('search').oninput=()=>{clearTimeout(typing);typing=setTimeout(reload,300);};
+    ui('back').onclick=()=>{offset=Math.max(0,offset-50);clearTimeout(timer);refresh(++generation);};
+    ui('next').onclick=()=>{offset+=50;clearTimeout(timer);refresh(++generation);};
+    ui('copy').onclick=async()=>{
+      if(!report?.Run)return;
+      const text=['ShelfCheck · Staffel-ID-Prüfung · rein lesend',report.Run.Environment,'Lauf: '+report.Run.Id,
+        ...report.Items.map(row=>row.SeriesName+' · '+row.Name+' · '+row.Provider+' · '+(labels[row.Status]||row.Status)+
+          '\nSerien-ID beim Anbieter: '+(row.SeriesProviderId||'—')+'\nJellyfin: '+(row.CurrentId||'—')+' · Ermittelte ID: '+(row.ExpectedId||'—')+'\nNFO: '+row.NfoValues.map(value=>value.Tag+'='+value.Value).join(', ')+
+          '\n'+row.Detail+'\nPfad: '+(row.Path||'')+'\nJellyfin-ID: '+row.Id)].join('\n\n');
+      try{await navigator.clipboard.writeText(text);ui('note').textContent='Sichtbare Ergebnisse kopiert.';}
+      catch{ui('copytext').hidden=false;ui('copytext').value=text;ui('copytext').focus();ui('copytext').select();}
+    };
+    function show(){if(visible||panel.hidden)return;visible=true;loaded=false;clearTimeout(timer);refresh(++generation);}
+    function hide(){visible=false;++generation;clearTimeout(timer);clearTimeout(typing);}
+    page.addEventListener('shelfcheckpane',()=>{if(panel.hidden)hide();else show();});
+    for(const event of ['viewshow','pageshow'])page.addEventListener(event,show);
+    for(const event of ['viewhide','pagehide'])page.addEventListener(event,hide);
   })();
   </script>
 </div>

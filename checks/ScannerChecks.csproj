@@ -22,6 +22,12 @@
     <Compile Include="../ShelfCheck/EpisodeTextStore.cs" Link="EpisodeTextStore.cs" />
     <Compile Include="../ShelfCheck/EpisodeTextSync.cs" Link="EpisodeTextSync.cs" />
     <Compile Include="../ShelfCheck/DateSync.cs" Link="DateSync.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdModels.cs" Link="SeasonIdModels.cs" />
+    <Compile Include="../ShelfCheck/SeasonNfoIds.cs" Link="SeasonNfoIds.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdStore.cs" Link="SeasonIdStore.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdProviders.cs" Link="SeasonIdProviders.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdAudit.cs" Link="SeasonIdAudit.cs" />
+    <Compile Include="../ShelfCheck/SeasonIdController.cs" Link="SeasonIdController.cs" />
     <EmbeddedResource Include="../ShelfCheck/Assets/*.png" LogicalName="ShelfCheck.Assets.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

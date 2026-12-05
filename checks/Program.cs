@@ -77,6 +77,7 @@ try
     DateStoreChecks.Run(Path.Join(root.FullName, "DateStore"));
     await EpisodeTextChecks.Run(Path.Join(root.FullName, "EpisodeStore"));
     await EpisodeSyncChecks.Run(Path.Join(root.FullName, "EpisodeSync"));
+    await SeasonIdChecks.Run(Path.Join(root.FullName, "SeasonIds"));
     var calls = new List<string>();
     PosterSource Source(string name, PosterAttempt outcome) => new(name, _ =>
     {
