@@ -12,6 +12,7 @@ namespace ShelfCheck;
 public sealed class SeasonRepairAccess(IItemRepository repository, ILibraryManager libraries,
     IDbContextFactory<JellyfinDbContext> database, ILibraryMonitor monitor) : ISeasonRepairAccess
 {
+    private readonly object _writes = new();
     public bool ScanRunning => libraries.IsScanRunning;
     public SeasonRepairState Read(Guid id)
     {
@@ -22,8 +23,19 @@ public sealed class SeasonRepairAccess(IItemRepository repository, ILibraryManag
             throw new SeasonRepairConflict("Virtuelle, gesperrte oder nicht eindeutig zugeordnete Staffel wird nicht repariert.");
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            season.Id, season.SeriesId, season.ParentId, season.Path, season.IndexNumber, season.DateCreated, season.PremiereDate,
-            season.Name, season.Overview, season.OriginalTitle, season.ProductionYear, season.IsLocked, season.LockedFields,
+            season.Id,
+            season.SeriesId,
+            season.ParentId,
+            season.Path,
+            season.IndexNumber,
+            season.DateCreated,
+            season.PremiereDate,
+            season.Name,
+            season.Overview,
+            season.OriginalTitle,
+            season.ProductionYear,
+            season.IsLocked,
+            season.LockedFields,
             Images = season.ImageInfos.OrderBy(image => image.Type).ThenBy(image => image.Path).ToArray()
         })));
         return new(season.Id, season.SeriesId, season.Path, season.Name, season.IndexNumber.Value, season.DateCreated,
@@ -31,6 +43,10 @@ public sealed class SeasonRepairAccess(IItemRepository repository, ILibraryManag
             season.ProviderIds.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase), hash);
     }
     public void Commit(SeasonRepairState expected, Dictionary<string, string> desired, Action installFile)
+    {
+        lock (_writes) CommitCore(expected, desired, installFile);
+    }
+    private void CommitCore(SeasonRepairState expected, Dictionary<string, string> desired, Action installFile)
     {
         using var db = database.CreateDbContext(); using var transaction = db.Database.BeginTransaction();
         var entity = db.BaseItems.AsNoTracking().SingleOrDefault(item => item.Id == expected.Id)

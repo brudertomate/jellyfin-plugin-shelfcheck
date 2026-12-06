@@ -17,15 +17,23 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
     private CancellationTokenSource? _cancel;
     private Task _worker = Task.CompletedTask;
     private bool _disposed, _abort;
+    private int _active;
     private sealed record Scope(DateLibrary[] All, DateLibrary[] Included, string Key);
 
     public object Status()
     {
         lock (_gate) return new
         {
-            Libraries = GetLibraries().Where(library => library.Eligible), Settings = store.Settings(),
-            Run = store.Run(), Busy = _cancel is not null, History = store.History(), ReadOnly = true,
-            Environment = EnvironmentInfo(), ExternalBusy = operations.Owner is not null && operations.Owner != "Audit"
+            Libraries = GetLibraries().Where(library => library.Eligible),
+            Settings = store.Settings(),
+            Run = store.Run(),
+            Busy = _cancel is not null,
+            History = store.History(),
+            ReadOnly = true,
+            Environment = EnvironmentInfo(),
+            ExternalBusy = operations.Owner is not null && operations.Owner != "Audit",
+            Workers = 5,
+            ActiveWorkers = Volatile.Read(ref _active)
         };
     }
     public string? Configure(SeasonIdSettings settings)
@@ -49,7 +57,7 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
             if (resume)
             {
                 if (previous is not { State: "Paused" }) return "Es gibt keine pausierte Prüfung.";
-                if (previous.Scope != scope.Key || previous.Environment != EnvironmentInfo()) return "Bibliotheksumfang oder Anbieterversionen haben sich geändert. Alten Lauf beenden und neu prüfen.";
+                if (previous.Scope != scope.Key || !SameProviders(previous.Environment, EnvironmentInfo())) return "Bibliotheksumfang oder Anbieterversionen haben sich geändert. Alten Lauf beenden und neu prüfen.";
                 run = previous with { State = "Running", Message = null };
             }
             else
@@ -77,6 +85,7 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
     private async Task Work(SeasonIdRun initial, Scope scope, CancellationTokenSource cancellation)
     {
         var token = cancellation.Token; var run = initial;
+        var progressGate = new object(); var nextSave = DateTime.MinValue;
         try
         {
             resolver.BeginRun();
@@ -87,7 +96,9 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
             {
                 var ids = libraries.GetItemIds(new InternalItemsQuery
                 {
-                    IncludeItemTypes = [BaseItemKind.Season], IsVirtualItem = false, EnableTotalRecordCount = false,
+                    IncludeItemTypes = [BaseItemKind.Season],
+                    IsVirtualItem = false,
+                    EnableTotalRecordCount = false,
                     TopParentIds = scope.Included.SelectMany(library => library.PhysicalIds).Distinct().ToArray()
                 });
                 store.Enqueue(run, ids, token); run = run with { Phase = "Collecting", Total = ids.Count }; Save();
@@ -98,54 +109,84 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
                 {
                     await Wait(); var batch = store.Batch(run.Id, true); if (batch.Count == 0) break;
                     var items = libraries.GetItemList(new InternalItemsQuery { ItemIds = batch.Select(item => item.Id).ToArray(), EnableTotalRecordCount = false }).ToDictionary(item => item.Id);
-                    foreach (var (id, _) in batch)
+                    var captured = new System.Collections.Concurrent.ConcurrentBag<SeasonIdSnapshot>();
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        var snapshot = Capture(id, items.GetValueOrDefault(id) as Season, scope);
-                        store.Capture(run.Id, snapshot); run = run with { Captured = run.Captured + 1, Current = snapshot.SeriesName + " · " + snapshot.Name }; Save();
+                        Parallel.ForEach(batch, new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = token }, pending =>
+                        {
+                            Interlocked.Increment(ref _active);
+                            try
+                            {
+                                var snapshot = Capture(pending.Id, items.GetValueOrDefault(pending.Id) as Season, scope);
+                                captured.Add(snapshot);
+                                lock (progressGate) { run = run with { Captured = run.Captured + 1, Current = snapshot.SeriesName + " · " + snapshot.Name }; Save(false); }
+                            }
+                            finally { Interlocked.Decrement(ref _active); }
+                        });
                     }
+                    finally { store.Capture(run.Id, captured); Save(); }
                 }
                 run = run with { Phase = "Verifying" }; Save();
             }
             while (true)
             {
                 await Wait(); var batch = store.Batch(run.Id, false); if (batch.Count == 0) break;
-                foreach (var (id, snapshot) in batch)
+                var buffered = new List<SeasonIdRow>(); var bufferGate = new object(); var lastFlush = DateTime.UtcNow;
+                try
                 {
-                    await Wait();
-                    var item = snapshot!; run = run with { Current = item.SeriesName + " · " + item.Name }; Save();
-                    var current = Capture(id, libraries.GetItemById(id) as Season, scope);
-                    var rows = new List<SeasonIdRow>();
-                    foreach (var provider in SeasonIdRules.Providers)
+                    await Parallel.ForEachAsync(batch.GroupBy(item => item.Snapshot!.SeriesId), new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = token }, async (group, ct) =>
                     {
-                        token.ThrowIfCancellationRequested();
-                        var row = SeasonIdRules.Classify(item, provider, store.Duplicate(run.Id, item, provider), run.Settings.VerifyAll);
-                        if (current.Fingerprint != item.Fingerprint) row = row with { Status = "Conflict", Detail = "Eintrag oder NFO seit der Bestandsaufnahme verändert. Neue Prüfung erforderlich." };
-                        else if (item.Rejection is null && item.Nfo?.Error is null && (row.Status == "Suspect" || run.Settings.VerifyAll))
+                        Interlocked.Increment(ref _active);
+                        try
                         {
-                            SeasonIdEvidence evidence;
-                            try { evidence = await resolver.Resolve(item, provider, token); }
-                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                            catch (Exception ex)
+                            foreach (var (id, snapshot) in group)
                             {
-                                logger.LogWarning("ShelfCheck: Staffel-ID-Anbieterprüfung für {ItemId} fehlgeschlagen ({Error}).", id, ex.GetType().Name);
-                                evidence = new(provider, "ProviderError", null, "Anbieterprüfung fehlgeschlagen (" + ex.GetType().Name + ").");
-                            }
-                            row = SeasonIdRules.Classify(item, provider, store.Duplicate(run.Id, item, provider), run.Settings.VerifyAll, evidence);
-                            if (evidence.RelatedSeriesProvider is { } related && evidence.RelatedSeriesId is { } external &&
-                                SeasonIdRules.Id(SeasonIdRules.GetId(item.SeriesIds, related)) is { } stored && external != stored)
-                            {
-                                row = row with { Status = "Unclear", Detail = "Anbieterübergreifende Serienkennungen widersprechen sich. Keine gesicherte Staffelzuordnung." };
-                                for (var index = 0; index < rows.Count; index++) rows[index] = rows[index] with { Status = "Unclear", Detail = row.Detail };
+                                await Wait(false, ct);
+                                var item = snapshot!;
+                                lock (progressGate) { run = run with { Current = item.SeriesName + " · " + item.Name }; Save(false); }
+                                var current = Capture(id, libraries.GetItemById(id) as Season, scope);
+                                var rows = new List<SeasonIdRow>();
+                                foreach (var provider in SeasonIdRules.Providers)
+                                {
+                                    ct.ThrowIfCancellationRequested();
+                                    var duplicate = store.Duplicate(run.Id, item, provider);
+                                    var row = SeasonIdRules.Classify(item, provider, duplicate, run.Settings.VerifyAll);
+                                    if (current.Fingerprint != item.Fingerprint) row = row with { Status = "Conflict", Detail = "Eintrag oder NFO seit der Bestandsaufnahme verändert. Neue Prüfung erforderlich." };
+                                    else if (item.Rejection is null && item.Nfo?.Error is null && (row.Status == "Suspect" || run.Settings.VerifyAll))
+                                    {
+                                        SeasonIdEvidence evidence;
+                                        try { evidence = await resolver.Resolve(item, provider, ct); }
+                                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                                        catch (Exception ex)
+                                        {
+                                            logger.LogWarning("ShelfCheck: Staffel-ID-Anbieterprüfung für {ItemId} fehlgeschlagen ({Error}).", id, ex.GetType().Name);
+                                            evidence = new(provider, "ProviderError", null, "Anbieterprüfung fehlgeschlagen (" + ex.GetType().Name + ").");
+                                        }
+                                        row = SeasonIdRules.Classify(item, provider, duplicate, run.Settings.VerifyAll, evidence);
+                                        if (evidence.RelatedSeriesProvider is { } related && evidence.RelatedSeriesId is { } external &&
+                                        SeasonIdRules.Id(SeasonIdRules.GetId(item.SeriesIds, related)) is { } stored && external != stored)
+                                        {
+                                            row = row with { Status = "Unclear", Detail = "Anbieterübergreifende Serienkennungen widersprechen sich. Keine gesicherte Staffelzuordnung." };
+                                            for (var index = 0; index < rows.Count; index++) rows[index] = rows[index] with { Status = "Unclear", Detail = row.Detail };
+                                        }
+                                    }
+                                    rows.Add(row);
+                                }
+                                var after = Capture(id, libraries.GetItemById(id) as Season, scope);
+                                if (after.Fingerprint != item.Fingerprint) rows = rows.Select(row => row with { Status = "Conflict", Detail = "Eintrag oder NFO während der Prüfung verändert. Neue Prüfung erforderlich." }).ToList();
+                                lock (bufferGate)
+                                {
+                                    buffered.AddRange(rows);
+                                    lock (progressGate) run = run with { Done = run.Done + 1 };
+                                    if (buffered.Count >= 64 || DateTime.UtcNow - lastFlush > TimeSpan.FromSeconds(1)) Flush();
+                                }
                             }
                         }
-                        rows.Add(row);
-                    }
-                    var after = Capture(id, libraries.GetItemById(id) as Season, scope);
-                    if (after.Fingerprint != item.Fingerprint) rows = rows.Select(row => row with { Status = "Conflict", Detail = "Eintrag oder NFO während der Prüfung verändert. Neue Prüfung erforderlich." }).ToList();
-                    store.Complete(run.Id, rows); run = run with { Done = run.Done + 1 }; Save();
-                    await Task.Delay(10, token);
+                        finally { Interlocked.Decrement(ref _active); }
+                    });
                 }
+                finally { lock (bufferGate) Flush(); }
+                void Flush() { if (buffered.Count > 0) { store.Complete(run.Id, buffered); buffered.Clear(); } Save(); lastFlush = DateTime.UtcNow; }
             }
             run = run with { State = "Completed", Current = null, Message = "Rein lesende Prüfung abgeschlossen. Es wurden keine Kennungen oder NFO-Dateien geändert." };
         }
@@ -163,19 +204,25 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
             try { Save(); }
             finally { lock (_gate) { _cancel = null; cancellation.Dispose(); } }
         }
-        void Save()
+        void Save(bool force = true)
         {
-            run = run with { UpdatedUtc = DateTime.UtcNow }; store.Run(run);
+            lock (progressGate)
+            {
+                if (!force && DateTime.UtcNow < nextSave) return;
+                run = run with { UpdatedUtc = DateTime.UtcNow }; store.Run(run); nextSave = DateTime.UtcNow.AddSeconds(1);
+            }
         }
-        async Task Wait()
+        async Task Wait(bool checkScope = true, CancellationToken ct = default)
         {
-            token.ThrowIfCancellationRequested();
+            if (ct == default) ct = token;
+            ct.ThrowIfCancellationRequested();
             while (libraries.IsScanRunning)
             {
-                run = run with { State = "Waiting" }; Save(); await Task.Delay(1000, token);
+                lock (progressGate) { run = run with { State = "Waiting" }; Save(false); }
+                await Task.Delay(1000, ct);
             }
-            if (GetScope(run.Settings).Key != run.Scope) throw new InvalidOperationException("Bibliotheksumfang geändert.");
-            run = run with { State = "Running" };
+            if (checkScope && GetScope(run.Settings).Key != run.Scope) throw new InvalidOperationException("Bibliotheksumfang geändert.");
+            lock (progressGate) run = run with { State = "Running" };
         }
     }
 
@@ -205,7 +252,8 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
     }
     public SeasonIdSnapshot Inspect(Guid id) => Capture(id, libraries.GetItemById(id) as Season, GetScope(store.Settings()));
     public bool Compatible(SeasonIdRun run) => GetScope(store.Settings()).Key == run.Scope &&
-        string.Join('|', run.Environment.Split('|').Skip(1)) == string.Join('|', EnvironmentInfo().Split('|').Skip(1));
+        SameProviders(run.Environment, EnvironmentInfo());
+    private static bool SameProviders(string first, string second) => string.Join('|', first.Split('|').Skip(1)) == string.Join('|', second.Split('|').Skip(1));
     private static Dictionary<string, string> Sorted(Dictionary<string, string>? values) => (values ?? []).OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
     private static string? RejectPath(string? path, Scope scope)
@@ -237,6 +285,7 @@ public sealed class SeasonIdAudit(ILibraryManager libraries, SeasonIdStore store
             .OrderBy(assembly => assembly.GetName().Name).Select(assembly => assembly.GetName().Name + " " + assembly.GetName().Version));
     public async ValueTask DisposeAsync()
     {
-        Task worker; lock (_gate) { _disposed = true; _cancel?.Cancel(); worker = _worker; } await worker;
+        Task worker; lock (_gate) { _disposed = true; _cancel?.Cancel(); worker = _worker; }
+        await worker;
     }
 }

@@ -12,7 +12,64 @@ public sealed class SeasonIdRepair(SeasonIdAudit audit, SeasonIdStore audits, Se
     private CancellationTokenSource? _cancel;
     private Task _worker = Task.CompletedTask;
     private bool _disposed, _abort;
-    public object Status() { lock (_gate) return new { Busy = _cancel is not null, Run = store.Run(), History = store.History() }; }
+    private int _active;
+    public object Status() { lock (_gate) return new { Busy = _cancel is not null, Run = store.Run(), History = store.History(), Workers = 5, ActiveWorkers = Volatile.Read(ref _active) }; }
+
+    public string? StartDirect(SeasonRepairRequest request)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _cancel is not null || lifetime.ApplicationStopping.IsCancellationRequested) return "Ein Reparaturlauf läuft bereits oder der Server wird beendet.";
+            if (store.Run() is { State: "Paused" }) return "Beende zuerst den pausierten Reparaturlauf oder setze ihn fort.";
+            using var guard = new LaunchGuard(operations.Acquire("Repair"));
+            if (guard.Lease is null) return "Eine andere Staffel-ID-Aktion läuft bereits.";
+            var source = audits.Run(request.AuditRun);
+            if (source is null || source.State != "Completed" || !audit.Compatible(source)) return "Eine abgeschlossene Prüfung mit dem aktuellen Bibliotheksumfang und Anbieterversionen ist erforderlich.";
+            var selected = (request.Ids ?? []).Distinct().ToArray();
+            if (!request.AllMatching && selected.Length is 0 or > 5000) return "Wähle zwischen einer und 5.000 bestätigten Staffeln aus.";
+            var targets = audits.RepairTargets(source.Id, request.AllMatching ? null : selected, request.AllMatching ? request.Search : null);
+            if (targets.Count is 0 or > 5000) return "Wähle zwischen einer und 5.000 bestätigten Staffeln aus; größere Auswahlen nach Serie oder Pfad eingrenzen.";
+            if (!request.AllMatching && targets.Count != selected.Length) return "Die Auswahl enthält Staffeln ohne bestätigten Fehler.";
+            var run = new SeasonRepairRun(Guid.NewGuid(), source.Id, "Repair", "Running", DateTime.UtcNow, DateTime.UtcNow, targets.Count, Direct: true);
+            store.Enqueue(run, targets); Launch(run, guard.Transfer()); return null;
+        }
+    }
+    private sealed class LaunchGuard(IDisposable? lease) : IDisposable
+    {
+        public IDisposable? Lease { get; private set; } = lease;
+        public IDisposable Transfer() { var result = Lease!; Lease = null; return result; }
+        public void Dispose() => Lease?.Dispose();
+    }
+    private void Launch(SeasonRepairRun run, IDisposable lease)
+    {
+        _abort = false; var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping); _cancel = cancel;
+        _worker = Task.Run(async () => { try { await Work(run, cancel); } finally { lease.Dispose(); } });
+    }
+
+    private SeasonRepairRow Candidate(SeasonRepairRun run, Guid id)
+    {
+        var snapshot = audits.Snapshot(run.AuditRun, id) ?? throw new SeasonRepairConflict("Gespeicherte Bestandsaufnahme fehlt.");
+        var confirmed = audits.Rows(run.AuditRun, id).Where(row => row.Status == "VerifiedWrong" && SeasonIdRules.Id(row.ExpectedId) is not null).ToArray();
+        if (confirmed.Length == 0) throw new SeasonRepairConflict("Kein bestätigter Fehler mehr vorhanden.");
+        // Queued rows contain audit values for display only. They cannot enter the writer before Prepare succeeds.
+        var before = new SeasonRepairState(id, snapshot.SeriesId, snapshot.Path ?? "", snapshot.Name, snapshot.Number ?? -1,
+            default, default, null, null, new(snapshot.SeasonIds, StringComparer.OrdinalIgnoreCase), "");
+        return new(id, snapshot.SeriesId, snapshot.SeriesName, snapshot.Name, "Pending", snapshot, before,
+            confirmed.ToDictionary(row => row.Provider, row => row.ExpectedId!, StringComparer.OrdinalIgnoreCase), snapshot.Nfo?.Path ?? "", snapshot.Nfo?.Hash ?? "Missing", Phase: "Queued", BackupRun: run.Id);
+    }
+    private SeasonRepairRow Prepare(SeasonRepairRun run, SeasonRepairRow row)
+    {
+        var snapshot = row.Snapshot;
+        if (snapshot.Fingerprint != audit.Inspect(row.Id).Fingerprint) throw new SeasonRepairConflict("Staffel oder NFO seit der Prüfung verändert. Neu prüfen.");
+        var before = access.Read(row.Id);
+        if (!SeasonRepairAccess.SameIds(before.Ids, snapshot.SeasonIds)) throw new SeasonRepairConflict("Gespeicherte und geladene Staffelkennungen widersprechen sich.");
+        if (snapshot.Nfo is null || snapshot.Nfo.Error is not null || snapshot.Rejection is not null) throw new SeasonRepairConflict("NFO oder Pfad ist nicht sicher reparierbar.");
+        if (audits.SharedNfo(run.AuditRun, snapshot.Nfo.Path)) throw new SeasonRepairConflict("Mehrere Staffeln teilen denselben NFO-Pfad.");
+        var relative = Path.GetRelativePath(before.Path, store.BackupPath(row));
+        if (relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative))
+            throw new SeasonRepairConflict("Sicherungsverzeichnis liegt im Staffelordner.");
+        return row with { Before = before, Phase = "Pending" };
+    }
 
     public SeasonRepairReport Preview(SeasonRepairRequest request)
     {
@@ -94,14 +151,13 @@ public sealed class SeasonIdRepair(SeasonIdAudit audit, SeasonIdStore audits, Se
             var run = store.Run(id);
             if (run is null || (resume ? run.State != "Paused" : run.State != "Preview")) return "Keine passende Vorschau bzw. pausierter Lauf vorhanden.";
             if (!resume && DateTime.UtcNow - run.CreatedUtc > TimeSpan.FromMinutes(30)) return "Vorschau abgelaufen. Reparaturvorschau erneut erstellen.";
-            if (store.Report(id, 0, 0).Total != run.Total) return "Vorschau ist unvollständig. Erneut erstellen.";
+            if (!run.Direct && store.Report(id, 0, 0).Total != run.Total) return "Vorschau ist unvollständig. Erneut erstellen.";
             if (store.Report(id, 0, 0).Counts.GetValueOrDefault("RecoveryRequired") > 0) return "Unvollständige Schreibschritte zuerst über Rücknahme wiederherstellen.";
             var source = audits.Run(run.AuditRun);
             if (source is null || !audit.Compatible(source)) return "Bibliotheksumfang oder Anbieterversionen haben sich geändert. Neue Prüfung erforderlich.";
             var lease = operations.Acquire("Repair"); if (lease is null) return "Eine andere Staffel-ID-Aktion läuft bereits.";
             try { store.Run(run with { State = "Running", Message = null }); } catch { lease.Dispose(); throw; }
-            _abort = false; var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping); _cancel = cancel;
-            _worker = Task.Run(async () => { try { await Work(run with { State = "Running" }, cancel); } finally { lease.Dispose(); } }); return null;
+            Launch(run with { State = "Running" }, lease); return null;
         }
     }
     public void Pause() { lock (_gate) _cancel?.Cancel(); }
@@ -115,7 +171,7 @@ public sealed class SeasonIdRepair(SeasonIdAudit audit, SeasonIdStore audits, Se
     }
     private async Task Work(SeasonRepairRun initial, CancellationTokenSource cancellation)
     {
-        var run = initial; var token = cancellation.Token;
+        var run = initial; var token = cancellation.Token; var progressGate = new object(); var nextSave = DateTime.MinValue;
         try
         {
             resolver.BeginRun();
@@ -123,52 +179,71 @@ public sealed class SeasonIdRepair(SeasonIdAudit audit, SeasonIdStore audits, Se
             run = run with { Done = counts.Where(pair => pair.Key is "Changed" or "Restored" or "Failed" or "Conflict").Sum(pair => pair.Value) };
             while (true)
             {
-                var batch = store.Batch(run.Id); if (batch.Count == 0) break;
-                foreach (var row in batch)
+                var batch = store.WorkBatch(run); if (batch.Count == 0) break;
+                await Parallel.ForEachAsync(batch.GroupBy(item => item.SeriesId), new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = token }, async (group, ct) =>
                 {
-                    token.ThrowIfCancellationRequested();
-                    while (access.ScanRunning)
-                    {
-                        Save("Waiting", row.SeriesName); await Task.Delay(1000, token);
-                    }
-                    Save("Running", row.SeriesName + " · " + row.Name);
-                    SeasonRepairRow result;
+                    Interlocked.Increment(ref _active);
                     try
                     {
-                        if (run.Mode == "Undo")
+                        foreach (var pending in group)
                         {
-                            CheckRestore(row, row.Phase == "Recovery");
-                            store.Row(run.Id, row with { Status = "Writing", Phase = "UndoWriting" });
-                            Restore(row, row.Phase == "Recovery");
-                            result = row with { Status = "Restored", Phase = "Complete", Detail = "Eigene Staffelkennungen und Original-NFO wiederhergestellt." };
-                            store.Row(run.SourceRun!.Value, result);
+                            ct.ThrowIfCancellationRequested();
+                            var row = pending.Row ?? Candidate(run, pending.Id);
+                            while (access.ScanRunning)
+                            {
+                                Save("Waiting", row.SeriesName, force: false); await Task.Delay(1000, ct);
+                            }
+                            Save("Running", row.SeriesName + " · " + row.Name, force: false);
+                            SeasonRepairRow result;
+                            try
+                            {
+                                if (row.Phase == "Queued")
+                                {
+                                    ct.ThrowIfCancellationRequested(); row = Prepare(run, row); store.Row(run.Id, row);
+                                }
+                                if (run.Mode == "Undo")
+                                {
+                                    CheckRestore(row, row.Phase == "Recovery");
+                                    store.Row(run.Id, row with { Status = "Writing", Phase = "UndoWriting" });
+                                    Restore(row, row.Phase == "Recovery");
+                                    result = row with { Status = "Restored", Phase = "Complete", Detail = "Eigene Staffelkennungen und Original-NFO wiederhergestellt." };
+                                    store.Row(run.SourceRun!.Value, result);
+                                }
+                                else result = await Repair(run, row, ct);
+                            }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                            catch (Exception ex)
+                            {
+                                logger.LogWarning("ShelfCheck: Staffelreparatur für {ItemId} fehlgeschlagen ({Error}).", row.Id, ex.GetType().Name);
+                                result = row with { Status = ex is SeasonRepairConflict ? "Conflict" : "Failed", Detail = SafeError(ex) };
+                                if (run.Mode == "Undo" && store.Row(run.Id, row.Id)?.Status == "Writing")
+                                {
+                                    result = result with { Status = "RecoveryRequired", Phase = "UndoWriting" };
+                                    store.Row(run.SourceRun!.Value, result);
+                                }
+                            }
+                            store.Row(run.Id, result);
+                            lock (progressGate) { run = run with { Done = run.Done + 1 }; Save("Running", run.Current, force: false); }
+                            if (result.Status == "RecoveryRequired") throw new SeasonRepairConflict("Teiländerung benötigt Rücknahme.");
                         }
-                        else result = await Repair(run, row, token);
                     }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning("ShelfCheck: Staffelreparatur für {ItemId} fehlgeschlagen ({Error}).", row.Id, ex.GetType().Name);
-                        result = row with { Status = ex is SeasonRepairConflict ? "Conflict" : "Failed", Detail = SafeError(ex) };
-                        if (run.Mode == "Undo" && store.Row(run.Id, row.Id)?.Status == "Writing")
-                        {
-                            result = result with { Status = "RecoveryRequired", Phase = "UndoWriting" };
-                            store.Row(run.SourceRun!.Value, result);
-                        }
-                    }
-                    store.Row(run.Id, result); run = run with { Done = run.Done + 1 }; Save("Running", run.Current);
-                    if (result.Status == "RecoveryRequired") throw new SeasonRepairConflict("Teiländerung benötigt Rücknahme.");
-                    await Task.Delay(100, token);
-                }
+                    finally { Interlocked.Decrement(ref _active); }
+                });
+                Save("Running", run.Current);
             }
             Save("Completed", null, "Lauf abgeschlossen. Ergebnisse und Sicherungen bleiben gespeichert.");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { Save(_abort ? "Stopped" : "Paused", null, "Fortschritt gespeichert. Bereits abgeschlossene Aktionen bleiben erhalten."); }
         catch (Exception ex) { Save("Paused", null, SafeError(ex)); }
         finally { lock (_gate) { _cancel = null; cancellation.Dispose(); } }
-        void Save(string state, string? current, string? message = null)
+        void Save(string state, string? current, string? message = null, bool force = true)
         {
-            run = run with { State = state, Current = current, Message = message, UpdatedUtc = DateTime.UtcNow }; store.Run(run);
+            lock (progressGate)
+            {
+                run = run with { State = state, Current = current, Message = message, UpdatedUtc = DateTime.UtcNow };
+                if (!force && DateTime.UtcNow < nextSave) return;
+                store.Run(run); nextSave = DateTime.UtcNow.AddSeconds(1);
+            }
         }
     }
     private async Task<SeasonRepairRow> Repair(SeasonRepairRun run, SeasonRepairRow row, CancellationToken token)

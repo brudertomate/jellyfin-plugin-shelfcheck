@@ -15,8 +15,10 @@ public class FixtureRepairAccess(Dictionary<Guid, Season> seasons) : ISeasonRepa
 {
     public bool ScanRunning { get; set; }
     public bool FailFinal { get; set; }
-    public int Writes { get; private set; }
-    public int Observations { get; private set; }
+    private int _writes, _observations;
+    private readonly object _commit = new();
+    public int Writes => Volatile.Read(ref _writes);
+    public int Observations => Volatile.Read(ref _observations);
     public SeasonRepairState Read(Guid id)
     {
         var item=seasons[id];
@@ -25,12 +27,15 @@ public class FixtureRepairAccess(Dictionary<Guid, Season> seasons) : ISeasonRepa
     }
     public void Commit(SeasonRepairState expected,Dictionary<string,string> desired,Action install)
     {
+        lock (_commit)
+        {
         Require(SeasonRepairAccess.SameState(expected,Read(expected.Id)),"Fixture CAS missed a concurrent edit.");
         install();
         if(FailFinal && desired.ContainsKey("Tvdb") && desired["Tvdb"]=="1970548")throw new IOException("Simulated commit failure after NFO installation");
-        seasons[expected.Id].ProviderIds=new(desired,StringComparer.OrdinalIgnoreCase);Writes++;
+        seasons[expected.Id].ProviderIds=new(desired,StringComparer.OrdinalIgnoreCase);Interlocked.Increment(ref _writes);
+        }
     }
-    public IDisposable ObserveFile(string path){Observations++;return new Lease(()=>Observations--);}
+    public IDisposable ObserveFile(string path){Interlocked.Increment(ref _observations);return new Lease(()=>Interlocked.Decrement(ref _observations));}
     private sealed class Lease(Action dispose):IDisposable{public void Dispose()=>dispose();}
 }
 public class FixtureRepairResolver(Dictionary<Guid, Season> seasons):ISeasonIdResolver
@@ -38,19 +43,31 @@ public class FixtureRepairResolver(Dictionary<Guid, Season> seasons):ISeasonIdRe
     public bool Repairing {get;set;}
     public bool Block {get;set;}
     public bool Disagree {get;set;}
+    public int DelayMilliseconds { get; set; }
+    private int _active, _maxActive;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> _series = new();
+    public int MaxActive => Volatile.Read(ref _maxActive);
     public TaskCompletionSource Entered {get;private set;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public List<Guid> Calls {get;}=[];
-    public void BeginRun(){Entered=new(TaskCreationOptions.RunContinuationsAsynchronously);}
+    public void BeginRun(){Entered=new(TaskCreationOptions.RunContinuationsAsynchronously);_maxActive=0;_series.Clear();}
     public async Task<SeasonIdEvidence> Resolve(SeasonIdSnapshot item,string provider,CancellationToken token)
     {
-        Calls.Add(item.SeriesId);
+        lock (Calls) Calls.Add(item.SeriesId);
         if(Repairing)
         {
             Require(!File.Exists(Path.Join(item.Path!,"season.nfo")),"Clean provider fetch still saw the old NFO.");
             Require(!seasons[item.Id].ProviderIds.ContainsKey(provider),"Clean provider fetch still saw the suspect stored ID.");
         }
-        Entered.TrySetResult();if(Block)await Task.Delay(Timeout.Infinite,token);
-        return new(provider,"Verified",Disagree?"999":provider=="Tvdb"?"1970548":"235574","Fixture proof");
+        var active=Interlocked.Increment(ref _active);
+        int previous;do{previous=_maxActive;if(previous>=active)break;}while(Interlocked.CompareExchange(ref _maxActive,active,previous)!=previous);
+        Require(_series.AddOrUpdate(item.SeriesId,1,(_,count)=>count+1)==1,"Two jobs entered the same series concurrently.");
+        try
+        {
+            Entered.TrySetResult();if(Block)await Task.Delay(Timeout.Infinite,token);
+            if(DelayMilliseconds>0)await Task.Delay(DelayMilliseconds,token);
+            return new(provider,"Verified",Disagree?"999":provider=="Tvdb"?"1970548":"235574","Fixture proof");
+        }
+        finally{_series.AddOrUpdate(item.SeriesId,0,(_,count)=>count-1);Interlocked.Decrement(ref _active);}
     }
 }
 public static class SeasonRepairChecks
@@ -99,7 +116,7 @@ public static class SeasonRepairChecks
         Require(repair.Start(preview.Run!.Id) is null && audit.Start() is not null,"Repair failed to start or audit overlapped the writer.");await Wait(()=>Busy(repair.Status()));
         var result=journal.Report(preview.Run.Id);
         Require(result.Counts.GetValueOrDefault("Changed")==4,"Repair did not finish: "+string.Join(" | ",result.Items.Select(row=>row.Status+":"+row.Detail)));
-        Require(resolver.Calls.Chunk(4).All(chunk=>chunk.Distinct().Count()==1),"Staffels were not processed series by series.");
+        Require(resolver.Calls.GroupBy(id=>id).All(group=>group.Count()==4),"Series jobs did not process exactly their selected seasons/providers.");
         foreach(var item in seasons.Values)
         {
             Require(item.ProviderIds["Tvdb"]=="1970548"&&item.ProviderIds["Tmdb"]=="235574"&&item.ProviderIds["Imdb"]=="keep"&&item.DateCreated.Year==2001,"Repair changed unrelated metadata.");
@@ -110,6 +127,29 @@ public static class SeasonRepairChecks
         var undo=repair.PreviewUndo(preview.Run.Id);Require(repair.Start(undo.Run!.Id) is null,"Undo could not start.");await Wait(()=>Busy(repair.Status()));
         Require(journal.Report(undo.Run.Id).Counts.GetValueOrDefault("Restored")==4,"Undo failed.");
         Require(seasons.Values.All(item=>item.ProviderIds["Tvdb"]=="413215"&&File.ReadAllBytes(Path.Join(item.Path,"season.nfo")).SequenceEqual(originals[item.Id])),"Undo did not restore exact NFO bytes and IDs.");
+
+        Require(repair.StartDirect(new(Guid.NewGuid(),[],true)) is not null && repair.StartDirect(new(auditId,[])) is not null &&
+            repair.StartDirect(new(auditId,[Guid.NewGuid()])) is not null,"Direct repair accepted an invalid audit or selection.");
+        access.ScanRunning=true;
+        Require(repair.StartDirect(new(auditId,[],true)) is null,"Direct repair could not enqueue confirmed targets.");
+        var direct=journal.Run()!;
+        Require(direct.Direct&&direct.Total==4&&journal.WorkBatch(direct).Count==4&&audit.Start() is not null,"Direct repair failed to create a durable bounded queue or allowed a competing audit.");
+        repair.Pause();await Wait(()=>Busy(repair.Status()));
+        Require(journal.Run(direct.Id)?.State=="Paused"&&journal.Report(direct.Id).Counts.GetValueOrDefault("Queued")==4,"Pause lost unprepared direct targets.");
+        access.ScanRunning=false;resolver.DelayMilliseconds=60;
+        Require(repair.Start(direct.Id,true) is null,"Unprepared direct queue could not resume.");await Wait(()=>Busy(repair.Status()));
+        Require(journal.Report(direct.Id).Counts.GetValueOrDefault("Changed")==4&&journal.Run(direct.Id)?.Done==4&&resolver.MaxActive==2,
+            "Direct repair did not use independent parallel series jobs or lost completion counts.");
+        resolver.DelayMilliseconds=0;
+        var directUndo=repair.PreviewUndo(direct.Id);Require(repair.Start(directUndo.Run!.Id) is null,"Direct repair undo could not start.");await Wait(()=>Busy(repair.Status()));
+        Require(seasons.Values.All(item=>File.ReadAllBytes(Path.Join(item.Path,"season.nfo")).SequenceEqual(originals[item.Id])),"Direct repair did not retain byte-exact undo.");
+
+        var stale=seasons.Values.First();File.AppendAllText(Path.Join(stale.Path,"season.nfo")," ");var writes=access.Writes;
+        Require(repair.StartDirect(new(auditId,[stale.Id])) is null,"Stale direct candidate could not be queued.");
+        var staleRun=journal.Run()!.Id;await Wait(()=>Busy(repair.Status()));
+        Require(journal.Report(staleRun).Counts.GetValueOrDefault("Conflict")==1&&access.Writes==writes&&File.ReadAllText(Path.Join(stale.Path,"season.nfo")).EndsWith(' '),
+            "Direct repair failed to detect a stale NFO before writing.");
+        File.WriteAllBytes(Path.Join(stale.Path,"season.nfo"),originals[stale.Id]);
 
         var one=seasons.Values.First();var plan=repair.Preview(new(auditId,[one.Id]));resolver.Disagree=true;
         Require(repair.Start(plan.Run!.Id) is null,"Failure fixture failed to start.");await Wait(()=>Busy(repair.Status()));resolver.Disagree=false;

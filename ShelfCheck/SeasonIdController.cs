@@ -21,6 +21,7 @@ public sealed class SeasonIdController(SeasonIdAudit audit, SeasonIdStore store,
         [FromQuery] string? search, [FromQuery] int offset = 0) => Ok(store.Report(run, status, provider, search, offset));
     [HttpGet("Repairs")] public IActionResult Repairs() => Ok(repair.Status());
     [HttpGet("Repairs/{id:guid}")] public IActionResult RepairReport(Guid id, [FromQuery] int offset = 0) => Ok(repairs.Report(id, offset));
+    [HttpPost("Repairs/Start")] public IActionResult StartDirectRepair([FromBody] SeasonRepairRequest request) => Result(repair.StartDirect(request));
     [HttpPost("Repairs/Preview")] public IActionResult PreviewRepair([FromBody] SeasonRepairRequest request) => Plan(() => repair.Preview(request));
     [HttpPost("Repairs/{id:guid}/UndoPreview")] public IActionResult UndoPreview(Guid id) => Plan(() => repair.PreviewUndo(id));
     [HttpPost("Repairs/{id:guid}/Start")] public IActionResult StartRepair(Guid id) => Result(repair.Start(id));

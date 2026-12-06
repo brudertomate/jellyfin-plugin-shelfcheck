@@ -230,7 +230,7 @@
     </section>
     <section data-panel="seasonids" hidden>
       <h2>Staffel-IDs prüfen</h2>
-      <p><strong>Prüfung bleibt rein lesend.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und season.nfo-Dateien. Eine Reparatur erfolgt erst nach gesonderter Auswahl, Vorschau und Bestätigung. Es werden ausschließlich Staffeln verarbeitet; Episoden werden nicht geprüft oder aktualisiert.</p>
+      <p><strong>Prüfung bleibt rein lesend.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und season.nfo-Dateien. Nach Abschluss kannst du bestätigte Treffer auswählen und die Reparatur direkt starten. Es werden ausschließlich Staffeln verarbeitet; Episoden werden nicht geprüft oder aktualisiert.</p>
       <details class="sc-card">
         <summary data-season="selection-summary">Bibliotheken für die Prüfung</summary>
         <fieldset data-season="libraries"><legend>Serien und gemischte Bibliotheken ausdrücklich auswählen</legend></fieldset>
@@ -258,7 +258,8 @@
         <div class="sc-card">
           <label><input type="checkbox" data-season="repair-all"> Alle bestätigten Staffeln dieses Prüflaufs passend zur Serien-/Pfadsuche auswählen (unabhängig vom Anbieter- und Ergebnisfilter)</label>
           <p data-season="selected-count">0 Staffeln ausgewählt</p>
-          <button is="emby-button" class="raised" data-season="repair-preview" disabled>Reparaturvorschau erstellen …</button>
+          <button is="emby-button" class="raised button-submit" data-season="repair-preview" disabled>Ausgewählte Staffeln reparieren</button>
+          <p>Startet die Reparatur direkt im Hintergrund, ohne weitere Vorschau. Jede Staffel wird vor der Änderung erneut geprüft und gesichert. Bis zu fünf Serien-Jobs laufen parallel.</p>
           <button is="emby-button" class="raised" data-season="clear-selection">Auswahl aufheben</button>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1em 0">
@@ -287,6 +288,7 @@
         <h2>Reparaturen und Rücknahme</h2>
         <label>Lauf <select is="emby-select" data-season="repair-history"></select></label>
         <p role="status" data-season="repair-status"></p>
+        <progress data-season="repair-progress" max="100" value="0" hidden></progress>
         <p data-season="repair-counts"></p>
         <button is="emby-button" class="raised" data-season="repair-pause" hidden>Reparatur pausieren</button>
         <button is="emby-button" class="raised" data-season="repair-resume" hidden>Reparatur fortsetzen</button>
@@ -1152,7 +1154,7 @@
     let visible=false,generation=0,timer,typing,changing=false,loaded=false,data,report,saved='',offset=0,runId=null;
     let repairData,repairReport,repairId=null,repairOffset=0,plan;
     const selected=new Set();
-    const repairLabels={Pending:'Offen',Writing:'Schreibt',Changed:'Repariert',Restored:'Wiederhergestellt',Failed:'Fehlgeschlagen',Conflict:'Konflikt',RecoveryRequired:'Rücknahme erforderlich'};
+    const repairLabels={Queued:'Wartet auf Vorbereitung',Pending:'Offen',Writing:'Schreibt',Changed:'Repariert',Restored:'Wiederhergestellt',Failed:'Fehlgeschlagen',Conflict:'Konflikt',RecoveryRequired:'Rücknahme erforderlich'};
     const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input=>input.value).sort(),VerifyAll:ui('all').checked});
     const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),VerifyAll:value.VerifyAll});
     function controls() {
@@ -1165,6 +1167,7 @@
       ui('settings-note').textContent=dirty?'Auswahl vor dem Start speichern.':'';
       ui('selected-count').textContent=ui('repair-all').checked?'Alle bestätigten Staffeln passend zur Serien-/Pfadsuche':selected.size+' Staffeln ausgewählt';
       ui('repair-preview').disabled=blocked||dirty||!report?.Run||report.Run.State!=='Completed'||(!selected.size&&!ui('repair-all').checked);
+      ui('repair-preview').textContent=ui('repair-all').checked?'Bestätigte Treffer reparieren':'Ausgewählte Staffeln reparieren';
       ui('repair-all').disabled=blocked;
       const repairBusy=!!repairData?.Busy,repairPaused=repairReport?.Run?.State==='Paused';
       ui('repair-pause').hidden=!repairBusy;ui('repair-resume').hidden=!repairPaused||repairBusy;ui('repair-abort').hidden=!repairPaused&&!repairBusy;
@@ -1180,7 +1183,7 @@
           ui('all').checked=data.Settings.VerifyAll;saved=key(data.Settings);loaded=true;}
         const run=data.Run;
         ui('status').textContent=run?(states[run.State]||run.State)+' · '+(phases[run.Phase]||run.Phase)+' · Bestand '+run.Captured+'/'+run.Total+
-          ' · Staffeln geprüft '+run.Done+'/'+run.Total+(run.Message?' · '+run.Message:''):'Noch keine Prüfung gestartet.';
+          ' · Staffeln geprüft '+run.Done+'/'+run.Total+(data.Busy&&data.Workers?' · Aktive Jobs: '+data.ActiveWorkers+' / '+data.Workers:'')+(run.Message?' · '+run.Message:''):'Noch keine Prüfung gestartet.';
         ui('current').textContent=run?.Current||'';ui('environment').textContent=data.Environment||'';
         ui('progress').hidden=!data.Busy;ui('progress').value=run?.Total?50*(run.Captured+run.Done)/run.Total:0;
         ui('history').replaceChildren(...data.History.map(item=>new Option(new Date(item.StartedUtc).toLocaleString('de-DE')+' · '+(states[item.State]||item.State),item.Id)));
@@ -1216,7 +1219,8 @@
           ui('repair-history').value=repairId||repairData.Run.Id;
           const details=await ApiClient.getJSON(url('/Repairs/'+(repairId||repairData.Run.Id),{offset:repairOffset}));if(!visible||current!==generation)return;
           repairReport=details;const job=repairData.Run;
-          ui('repair-status').textContent=(job.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[job.State]||job.State)+' · '+job.Done+'/'+job.Total+(job.Current?' · '+job.Current:'')+(job.Message?' · '+job.Message:'');
+          ui('repair-progress').hidden=!repairData.Busy;ui('repair-progress').value=job.Total?100*job.Done/job.Total:0;
+          ui('repair-status').textContent=(job.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[job.State]||job.State)+' · '+job.Done+'/'+job.Total+(repairData.Busy&&repairData.Workers?' · Aktive Serien-Jobs: '+repairData.ActiveWorkers+' / '+repairData.Workers:'')+(job.Current?' · '+job.Current:'')+(job.Message?' · '+job.Message:'');
           ui('repair-counts').textContent=Object.entries(details.Counts).map(([name,count])=>(repairLabels[name]||name)+': '+count).join(' · ');
           ui('repair-log').textContent=details.Items.map(row=>(repairLabels[row.Status]||row.Status)+' · '+row.SeriesName+' · '+row.Name+'\n'+
             Object.entries(row.Expected).map(([provider,value])=>provider+': '+(row.Before.Ids[provider]||'—')+' → '+value).join(' · ')+'\n'+row.NfoPath+(row.Detail?'\n'+row.Detail:'')).join('\n\n');
@@ -1230,7 +1234,8 @@
     async function action(path,type='POST',payload) {
       if(changing)return;changing=true;controls();ui('error').textContent='';
       try{await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload?JSON.stringify(payload):undefined});
-        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;selected.clear();ui('repair-all').checked=false;ui('filter').value='';}}
+        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;selected.clear();ui('repair-all').checked=false;ui('filter').value='';}
+        if(path==='/Repairs/Start'){repairId=null;repairOffset=0;selected.clear();ui('repair-all').checked=false;}}
       catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Die Aktion konnte nicht gestartet werden.';}
       finally{changing=false;controls();clearTimeout(timer);if(visible)refresh(++generation);}
     }
@@ -1264,7 +1269,8 @@
       finally{changing=false;controls();}
     }
     ui('repair-all').onchange=()=>{ui('rows').querySelectorAll('input').forEach(input=>input.disabled=ui('repair-all').checked);controls();};
-    ui('repair-preview').onclick=()=>prepareRepair();ui('undo-preview').onclick=()=>prepareRepair(true);
+    ui('repair-preview').onclick=()=>action('/Repairs/Start','POST',{AuditRun:report.Run.Id,Ids:[...selected],AllMatching:ui('repair-all').checked,Search:ui('search').value});
+    ui('undo-preview').onclick=()=>prepareRepair(true);
     ui('clear-selection').onclick=()=>{selected.clear();ui('repair-all').checked=false;reload();};
     ui('repair-close').onclick=()=>ui('repair-dialog').close();
     ui('repair-confirm').onclick=()=>{if(!plan)return;ui('repair-dialog').close();action('/Repairs/'+plan.Run.Id+'/Start');};

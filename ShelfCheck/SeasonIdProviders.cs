@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -18,11 +19,17 @@ public interface ISeasonIdResolver
 // and no metadata service, saver, refresh task or item update is invoked.
 public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManager providers, IServiceProvider services) : ISeasonIdResolver
 {
-    private readonly Dictionary<string, object?> _series = [];
+    private readonly object _cacheGate = new();
+    private readonly Dictionary<string, Lazy<Task<object?>>> _series = [];
     private readonly Queue<string> _cachedSeries = new();
-    private readonly Dictionary<string, DateTime> _nextRequests = [];
-    private string _currentProvider = "";
-    public void BeginRun() { _series.Clear(); _cachedSeries.Clear(); }
+    private sealed class RequestGate
+    {
+        public readonly object Sync = new();
+        public readonly SemaphoreSlim Slots = new(2), Starts = new(1);
+        public DateTime Next;
+    }
+    private readonly ConcurrentDictionary<string, RequestGate> _requests = new();
+    public void BeginRun() { lock (_cacheGate) { _series.Clear(); _cachedSeries.Clear(); } }
 
     public async Task<SeasonIdEvidence> Resolve(SeasonIdSnapshot item, string provider, CancellationToken token)
     {
@@ -30,8 +37,9 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
         try
         {
             token.ThrowIfCancellationRequested();
-            _currentProvider = provider;
-            if (_nextRequests.TryGetValue(provider, out var available) && available > DateTime.UtcNow.AddSeconds(5))
+            var gate = _requests.GetOrAdd(provider, _ => new()); DateTime available;
+            lock (gate.Sync) available = gate.Next;
+            if (available > DateTime.UtcNow.AddSeconds(5))
                 return new(provider, "ProviderError", null, "Anbieter-Wartezeit aktiv bis " + available.ToString("O", CultureInfo.InvariantCulture) + ". Später erneut prüfen.");
             if (item.Number is null || item.Number < 0 || !int.TryParse(SeasonIdRules.Id(SeasonIdRules.GetId(item.SeriesIds, provider)), out var seriesId))
                 return new(provider, "Unclear", null, "Serienkennung oder Staffelnummer fehlt bzw. ist ungültig.");
@@ -53,7 +61,7 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
 
             var evidence = provider == "Tvdb" ? await Tvdb(client, item, seriesId, token) : await Tmdb(client, item, seriesId, token);
             if (evidence.Status != "Verified") return evidence with { Version = version };
-            var metadata = await Request(async () => (object?)await source.GetMetadata(CreateLookup(item), token), token);
+            var metadata = await Request(async () => (object?)await source.GetMetadata(CreateLookup(item), token), token, provider);
             var candidate = metadata as MetadataResult<Season>;
             var candidateId = candidate is { HasMetadata: true, Item: not null } ? SeasonIdRules.Id(SeasonIdRules.GetId(candidate.Item.ProviderIds, provider)) : null;
             if (candidateId != evidence.ExpectedId) return new(provider, "Unclear", evidence.ExpectedId,
@@ -73,22 +81,26 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
 
     internal static SeasonInfo CreateLookup(SeasonIdSnapshot item) => new()
     {
-        Name = item.Name, IndexNumber = item.Number, ProviderIds = new(StringComparer.OrdinalIgnoreCase),
-        SeriesProviderIds = new(item.SeriesIds, StringComparer.OrdinalIgnoreCase), SeriesDisplayOrder = item.Order,
-        MetadataLanguage = "de", MetadataCountryCode = "DE"
+        Name = item.Name,
+        IndexNumber = item.Number,
+        ProviderIds = new(StringComparer.OrdinalIgnoreCase),
+        SeriesProviderIds = new(item.SeriesIds, StringComparer.OrdinalIgnoreCase),
+        SeriesDisplayOrder = item.Order,
+        MetadataLanguage = "de",
+        MetadataCountryCode = "DE"
     };
 
     internal async Task<SeasonIdEvidence> Tvdb(object client, SeasonIdSnapshot item, int seriesId, CancellationToken token)
     {
         var order = string.IsNullOrWhiteSpace(item.Order) ? "official" : item.Order.Trim();
-        var series = await Cached("tvdb:" + seriesId, () => Invoke(client, "GetSeriesExtendedByIdAsync", [seriesId, "", token, null, true]), token);
+        var series = await Cached("tvdb:" + seriesId, () => Invoke(client, "GetSeriesExtendedByIdAsync", [seriesId, "", token, null, true]), token, "Tvdb");
         if (Number(series, "Id") != seriesId) return new("Tvdb", "Unclear", null, "TVDB-Serienantwort stimmt nicht mit der gespeicherten Serienkennung überein.");
         var matches = List(series, "Seasons").Where(season => Number(season, "Number") == item.Number &&
             string.Equals(Text(Get(season, "Type"), "Type"), order, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length != 1) return new("Tvdb", "Unclear", null, "TVDB liefert " + matches.Length + " passende Staffeln für Nummer und Reihenfolge „" + order + "“; keine eindeutige Zuordnung.");
         var expected = Number(matches[0], "Id");
         if (expected is null or <= 0 || expected > int.MaxValue) return new("Tvdb", "Unclear", null, "TVDB liefert keine gültige Staffelkennung.");
-        var detail = await Request(() => Invoke(client, "GetSeasonByIdAsync", [(int)expected.Value, "", token]), token);
+        var detail = await Request(() => Invoke(client, "GetSeasonByIdAsync", [(int)expected.Value, "", token]), token, "Tvdb");
         if (Number(detail, "Id") != expected || Number(detail, "SeriesId") != seriesId || Number(detail, "Number") != item.Number ||
             !string.Equals(Text(Get(detail, "Type"), "Type"), order, StringComparison.OrdinalIgnoreCase))
             return new("Tvdb", "Unclear", expected.ToString(), "TVDB-Staffeldetails widersprechen Serie, Staffelnummer oder Reihenfolge.");
@@ -102,7 +114,7 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
         if ((!string.IsNullOrWhiteSpace(item.Order) && !item.Order.Equals("aired", StringComparison.OrdinalIgnoreCase) &&
             !item.Order.Equals("official", StringComparison.OrdinalIgnoreCase)) || item.SeriesIds.Keys.Any(key => key.Contains("EpisodeGroup", StringComparison.OrdinalIgnoreCase)))
             return new("Tmdb", "Unclear", null, "Alternative Reihenfolge oder Episodengruppe: keine gesicherte Zuordnung zu einer regulären TMDB-Staffel.");
-        var series = await Cached("tmdb:" + seriesId, () => Invoke(client, "GetSeriesAsync", [seriesId, "de", null, "DE", token]), token);
+        var series = await Cached("tmdb:" + seriesId, () => Invoke(client, "GetSeriesAsync", [seriesId, "de", null, "DE", token]), token, "Tmdb");
         if (Number(series, "Id") != seriesId) return new("Tmdb", "Unclear", null, "TMDB liefert keine passende Serie.");
         var externalTvdb = Number(Get(series, "ExternalIds"), "TvdbId")?.ToString(CultureInfo.InvariantCulture);
         if (externalTvdb is not null && SeasonIdRules.Id(SeasonIdRules.GetId(item.SeriesIds, "Tvdb")) is { } storedTvdb && externalTvdb != storedTvdb)
@@ -110,7 +122,7 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
         var matches = List(series, "Seasons").Where(season => Number(season, "SeasonNumber") == item.Number).ToArray();
         if (matches.Length != 1) return new("Tmdb", "Unclear", null, "TMDB liefert keine eindeutige Staffel für diese Nummer.");
         var expected = Number(matches[0], "Id");
-        var detail = await Request(() => Invoke(client, "GetSeasonAsync", [seriesId, item.Number!.Value, "de", null, "DE", token]), token);
+        var detail = await Request(() => Invoke(client, "GetSeasonAsync", [seriesId, item.Number!.Value, "de", null, "DE", token]), token, "Tmdb");
         if (expected is null or <= 0 || Number(detail, "Id") != expected || Number(detail, "SeasonNumber") != item.Number)
             return new("Tmdb", "Unclear", null, "TMDB-Staffelliste und serienbezogene Staffeldetails widersprechen sich.");
         return new("Tmdb", "Verified", expected.Value.ToString(CultureInfo.InvariantCulture),
@@ -118,31 +130,67 @@ public sealed class SeasonIdProviders(ILibraryManager libraries, IProviderManage
             ". Serienidentifikation basiert auf den vorhandenen Serienkennungen.", RelatedSeriesId: externalTvdb, RelatedSeriesProvider: "Tvdb");
     }
 
-    private async Task<object?> Cached(string key, Func<Task<object?>> fetch, CancellationToken token)
+    private async Task<object?> Cached(string key, Func<Task<object?>> fetch, CancellationToken token, string provider)
     {
-        if (_series.TryGetValue(key, out var value)) return value;
-        value = await Request(fetch, token);
-        if (_series.Count >= 32) _series.Remove(_cachedSeries.Dequeue());
-        _series[key] = value; _cachedSeries.Enqueue(key); return value;
-    }
-    internal async Task<object?> Request(Func<Task<object?>> fetch, CancellationToken token)
-    {
-        for (var attempt = 0; ; attempt++)
+        token.ThrowIfCancellationRequested();
+        Lazy<Task<object?>> value;
+        lock (_cacheGate)
         {
-            token.ThrowIfCancellationRequested();
-            var delay = _nextRequests.GetValueOrDefault(_currentProvider) - DateTime.UtcNow;
-            if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
-            _nextRequests[_currentProvider] = DateTime.UtcNow.AddMilliseconds(300);
-            try { return await fetch(); }
-            catch (Exception ex) when (!token.IsCancellationRequested &&
-                (ex is TimeoutException || ex is HttpRequestException && StatusCode(ex) is null || StatusCode(ex) is 429 or >= 500))
+            if (!_series.TryGetValue(key, out value!))
             {
-                var retry = RetryAfter(ex) ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1));
-                // Preserve long server cooldowns instead of retrying early.
-                _nextRequests[_currentProvider] = DateTime.UtcNow.Add(retry);
-                if (attempt >= 2 || retry > TimeSpan.FromSeconds(300)) throw;
+                if (_series.Count >= 128) _series.Remove(_cachedSeries.Dequeue());
+                value = new(() => Request(fetch, token, provider)); _series[key] = value; _cachedSeries.Enqueue(key);
             }
         }
+        try { return await value.Value.WaitAsync(token); }
+        catch
+        {
+            // A cancelled or failed shared fetch must be retryable for remaining workers.
+            lock (_cacheGate)
+                if (value.IsValueCreated && value.Value.IsCompleted && !value.Value.IsCompletedSuccessfully && _series.GetValueOrDefault(key) == value)
+                {
+                    _series.Remove(key);
+                    var remaining = _cachedSeries.Where(item => item != key).ToArray(); _cachedSeries.Clear(); foreach (var item in remaining) _cachedSeries.Enqueue(item);
+                }
+            throw;
+        }
+    }
+    internal async Task<object?> Request(Func<Task<object?>> fetch, CancellationToken token, string provider = "Test")
+    {
+        var gate = _requests.GetOrAdd(provider, _ => new());
+        await gate.Slots.WaitAsync(token);
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                await gate.Starts.WaitAsync(token);
+                try
+                {
+                    // Recheck after each wait: another in-flight request may extend a cooldown.
+                    while (true)
+                    {
+                        TimeSpan delay;
+                        lock (gate.Sync)
+                        {
+                            delay = gate.Next - DateTime.UtcNow;
+                            if (delay <= TimeSpan.Zero) { gate.Next = DateTime.UtcNow.AddMilliseconds(100); break; }
+                        }
+                        await Task.Delay(delay, token);
+                    }
+                }
+                finally { gate.Starts.Release(); }
+                try { return await fetch(); }
+                catch (Exception ex) when (!token.IsCancellationRequested &&
+                    (ex is TimeoutException || ex is HttpRequestException && StatusCode(ex) is null || StatusCode(ex) is 429 or >= 500))
+                {
+                    var retry = RetryAfter(ex) ?? TimeSpan.FromSeconds(Math.Pow(2, attempt + 1));
+                    // Preserve long server cooldowns instead of retrying early.
+                    lock (gate.Sync) { var next = DateTime.UtcNow.Add(retry); if (next > gate.Next) gate.Next = next; }
+                    if (attempt >= 2 || retry > TimeSpan.FromSeconds(300)) throw;
+                }
+            }
+        }
+        finally { gate.Slots.Release(); }
     }
     internal static async Task<object?> Invoke(object client, string name, object?[] arguments)
     {

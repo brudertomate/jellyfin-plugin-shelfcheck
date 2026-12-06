@@ -30,6 +30,7 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
                     CREATE INDEX IF NOT EXISTS work_nfo ON work(run,lower(json_extract(snapshot,'$.Nfo.Path')));
                     CREATE TABLE IF NOT EXISTS seen(run TEXT NOT NULL,item TEXT NOT NULL,series TEXT NOT NULL,number INTEGER,provider TEXT NOT NULL,value TEXT NOT NULL);
                     CREATE INDEX IF NOT EXISTS seen_ids ON seen(run,series,provider,value);
+                    CREATE INDEX IF NOT EXISTS seen_item ON seen(run,item,provider);
                     CREATE TABLE IF NOT EXISTS results(run TEXT NOT NULL,item TEXT NOT NULL,provider TEXT NOT NULL,status TEXT NOT NULL,search TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(run,item,provider));
                     CREATE INDEX IF NOT EXISTS results_status ON results(run,status,provider);
                     """);
@@ -104,24 +105,29 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
         }
     }
     public void Capture(Guid run, SeasonIdSnapshot item)
+        => Capture(run, [item]);
+    public void Capture(Guid run, IEnumerable<SeasonIdSnapshot> items)
     {
         lock (_gate)
         {
             using var db = Open(); using var transaction = db.BeginTransaction();
-            using (var cmd = Command(db, "UPDATE work SET snapshot=$json,captured=1,series=$series,number=$number WHERE run=$run AND item=$item",
-                ("$json", JsonSerializer.Serialize(item)), ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")),
-                ("$series", item.SeriesId.ToString("N")), ("$number", (object?)item.Number ?? DBNull.Value))) cmd.ExecuteNonQuery();
-            using (var delete = Command(db, "DELETE FROM seen WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")))) delete.ExecuteNonQuery();
-            foreach (var provider in SeasonIdRules.Providers)
+            foreach (var item in items)
             {
-                var values = (item.Nfo?.Values.Where(value => value.Provider == provider).Select(value => value.Value) ?? [])
-                    .Append(SeasonIdRules.GetId(item.SeasonIds, provider)).Select(SeasonIdRules.Id).OfType<string>().Distinct();
-                foreach (var value in values)
+                using (var cmd = Command(db, "UPDATE work SET snapshot=$json,captured=1,series=$series,number=$number WHERE run=$run AND item=$item",
+                    ("$json", JsonSerializer.Serialize(item)), ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")),
+                    ("$series", item.SeriesId.ToString("N")), ("$number", (object?)item.Number ?? DBNull.Value))) cmd.ExecuteNonQuery();
+                using (var delete = Command(db, "DELETE FROM seen WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")))) delete.ExecuteNonQuery();
+                foreach (var provider in SeasonIdRules.Providers)
                 {
-                    using var cmd = Command(db, "INSERT INTO seen VALUES($run,$item,$series,$number,$provider,$value)",
-                        ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")), ("$series", item.SeriesId.ToString("N")),
-                        ("$number", (object?)item.Number ?? DBNull.Value), ("$provider", provider), ("$value", value));
-                    cmd.ExecuteNonQuery();
+                    var values = (item.Nfo?.Values.Where(value => value.Provider == provider).Select(value => value.Value) ?? [])
+                        .Append(SeasonIdRules.GetId(item.SeasonIds, provider)).Select(SeasonIdRules.Id).OfType<string>().Distinct();
+                    foreach (var value in values)
+                    {
+                        using var cmd = Command(db, "INSERT INTO seen VALUES($run,$item,$series,$number,$provider,$value)",
+                            ("$run", run.ToString("N")), ("$item", item.Id.ToString("N")), ("$series", item.SeriesId.ToString("N")),
+                            ("$number", (object?)item.Number ?? DBNull.Value), ("$provider", provider), ("$value", value));
+                        cmd.ExecuteNonQuery();
+                    }
                 }
             }
             transaction.Commit();
@@ -152,9 +158,9 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
                     ("$search", row.SeriesName + " " + row.Name + " " + row.Path), ("$json", JsonSerializer.Serialize(row)));
                 cmd.ExecuteNonQuery();
             }
-            if (results.Length > 0)
+            foreach (var id in results.Select(row => row.Id).Distinct())
             {
-                using var cmd = Command(db, "UPDATE work SET done=1 WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", results[0].Id.ToString("N")));
+                using var cmd = Command(db, "UPDATE work SET done=1 WHERE run=$run AND item=$item", ("$run", run.ToString("N")), ("$item", id.ToString("N")));
                 cmd.ExecuteNonQuery();
             }
             transaction.Commit();
@@ -209,6 +215,26 @@ public sealed class SeasonIdStore(IApplicationPaths paths)
             using var reader = cmd.ExecuteReader(); var rows = new List<SeasonIdRow>();
             while (reader.Read()) rows.Add(JsonSerializer.Deserialize<SeasonIdRow>(reader.GetString(0))!);
             return rows;
+        }
+    }
+    public List<(Guid Id, Guid SeriesId)> RepairTargets(Guid run, Guid[]? selected, string? search)
+    {
+        lock (_gate)
+        {
+            using var db = Open();
+            var parameters = new List<(string, object)> { ("$run", run.ToString("N")), ("$search", search ?? "") };
+            var selection = "";
+            if (selected is not null)
+            {
+                if (selected.Length == 0) return [];
+                var names = selected.Select((id, index) => { var name = "$id" + index; parameters.Add((name, id.ToString("N"))); return name; });
+                selection = " AND r.item IN (" + string.Join(',', names) + ")";
+            }
+            using var cmd = Command(db, "SELECT DISTINCT r.item,w.series FROM results r JOIN work w ON w.run=r.run AND w.item=r.item " +
+                "WHERE r.run=$run AND r.status='VerifiedWrong' AND ($search='' OR instr(lower(r.search),lower($search))>0)" + selection + " ORDER BY w.series,r.item LIMIT 5001", parameters.ToArray());
+            using var reader = cmd.ExecuteReader(); var result = new List<(Guid, Guid)>();
+            while (reader.Read()) result.Add((Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1))));
+            return result;
         }
     }
     private static void SaveRun(SqliteConnection db, SeasonIdRun run)

@@ -81,6 +81,9 @@ try
     await EpisodeProviderChecks.Run();
     await SeasonIdChecks.Run(Path.Join(root.FullName, "SeasonIds"));
     await SeasonRepairChecks.Run(Path.Join(root.FullName, "SeasonRepair"));
+    await SeasonParallelChecks.Run(Path.Join(root.FullName, "SeasonParallel"));
+    await SeasonQueueChecks.Run(Path.Join(root.FullName, "SeasonQueue"));
+    await SeasonProviderConcurrencyChecks.Run();
     var calls = new List<string>();
     PosterSource Source(string name, PosterAttempt outcome) => new(name, _ =>
     {

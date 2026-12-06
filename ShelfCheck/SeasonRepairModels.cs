@@ -4,7 +4,7 @@ public sealed record SeasonRepairRequest(Guid AuditRun, Guid[] Ids, bool AllMatc
 public sealed record SeasonRepairState(Guid Id, Guid SeriesId, string Path, string Name, int Number, DateTime Created,
     DateTime Saved, DateTime? Premiere, string? Overview, Dictionary<string, string> Ids, string ProtectedHash);
 public sealed record SeasonRepairRun(Guid Id, Guid AuditRun, string Mode, string State, DateTime CreatedUtc,
-    DateTime UpdatedUtc, int Total, int Done = 0, string? Current = null, string? Message = null, Guid? SourceRun = null);
+    DateTime UpdatedUtc, int Total, int Done = 0, string? Current = null, string? Message = null, Guid? SourceRun = null, bool Direct = false);
 public sealed record SeasonRepairRow(Guid Id, Guid SeriesId, string SeriesName, string Name, string Status,
     SeasonIdSnapshot Snapshot, SeasonRepairState Before, Dictionary<string, string> Expected,
     string NfoPath, string OriginalHash, string? NewHash = null, string? Detail = null, string Phase = "Pending", Guid BackupRun = default);

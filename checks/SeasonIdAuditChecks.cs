@@ -95,6 +95,7 @@ public static class SeasonIdAuditChecks
         await resolver.Entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
         audit.Pause();await Finished(audit);
         Require(store.Run()?.State=="Paused" && audit.Configure(new([])) is not null,"Paused audit discarded its configuration lock.");
+        store.Run(store.Run()! with { Environment = "ShelfCheck 1.14.0.0 |" + string.Join('|',store.Run()!.Environment.Split('|').Skip(1)) });
         resolver.Block=false;Require(audit.Start(true) is null,"Saved audit did not resume.");await Finished(audit);
         Require(store.Run()?.State=="Completed" && store.Report(previousId,null,null,null,0).Total==8,"Resume lost work or previous results.");
 
