@@ -9,9 +9,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Jellyfin.Common" Version="12.4.0" />
     <PackageReference Include="Jellyfin.Controller" Version="12.4.0" />
-    <PackageReference Include="Moq" Version="4.20.72" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.14" />
     <Compile Include="../ShelfCheck/DateRunStore.cs" Link="DateRunStore.cs" />
     <Compile Include="../ShelfCheck/Scanner.cs" Link="Scanner.cs" />
     <Compile Include="../ShelfCheck/Report.cs" Link="Report.cs" />
@@ -19,23 +17,13 @@
     <Compile Include="../ShelfCheck/MovieFolderDeletion.cs" Link="MovieFolderDeletion.cs" />
     <Compile Include="../ShelfCheck/PlaceholderImages.cs" Link="PlaceholderImages.cs" />
     <Compile Include="../ShelfCheck/PosterSearch.cs" Link="PosterSearch.cs" />
-    <Compile Include="../ShelfCheck/EpisodeTextSearch.cs" Link="EpisodeTextSearch.cs" />
-    <Compile Include="../ShelfCheck/EpisodeTextStore.cs" Link="EpisodeTextStore.cs" />
-    <Compile Include="../ShelfCheck/EpisodeTextSync.cs" Link="EpisodeTextSync.cs" />
-    <Compile Include="../ShelfCheck/EpisodeProviderThrottle.cs" Link="EpisodeProviderThrottle.cs" />
+    <Compile Include="../ShelfCheck/PosterFallback.cs" Link="PosterFallback.cs" />
+    <Compile Include="../ShelfCheck/PlaceholderIndex.cs" Link="PlaceholderIndex.cs" />
+    <Compile Include="../ShelfCheck/ReportStore.cs" Link="ReportStore.cs" />
+    <Compile Include="../ShelfCheck/ReportController.cs" Link="ReportController.cs" />
+    <Compile Include="../ShelfCheck/ScanControl.cs" Link="ScanControl.cs" />
+    <Compile Include="../ShelfCheck/FindingActions.cs" Link="FindingActions.cs" />
     <Compile Include="../ShelfCheck/DateSync.cs" Link="DateSync.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdModels.cs" Link="SeasonIdModels.cs" />
-    <Compile Include="../ShelfCheck/SeasonNfoIds.cs" Link="SeasonNfoIds.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdStore.cs" Link="SeasonIdStore.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdProviders.cs" Link="SeasonIdProviders.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdAudit.cs" Link="SeasonIdAudit.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdController.cs" Link="SeasonIdController.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdOperationGate.cs" Link="SeasonIdOperationGate.cs" />
-    <Compile Include="../ShelfCheck/SeasonRepairModels.cs" Link="SeasonRepairModels.cs" />
-    <Compile Include="../ShelfCheck/SeasonRepairAccess.cs" Link="SeasonRepairAccess.cs" />
-    <Compile Include="../ShelfCheck/SeasonRepairFiles.cs" Link="SeasonRepairFiles.cs" />
-    <Compile Include="../ShelfCheck/SeasonRepairStore.cs" Link="SeasonRepairStore.cs" />
-    <Compile Include="../ShelfCheck/SeasonIdRepair.cs" Link="SeasonIdRepair.cs" />
     <EmbeddedResource Include="../ShelfCheck/Assets/*.png" LogicalName="ShelfCheck.Assets.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

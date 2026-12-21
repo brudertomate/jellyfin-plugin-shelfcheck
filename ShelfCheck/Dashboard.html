@@ -50,8 +50,6 @@
     <nav aria-label="ShelfCheck" style="display:flex;gap:.5em;flex-wrap:wrap;margin-bottom:1.5em">
       <button is="emby-button" class="raised button-submit" data-pane="files" aria-pressed="true">Dateibestand</button>
       <button is="emby-button" class="raised" data-pane="dates" aria-pressed="false">Datumsabgleich</button>
-      <button is="emby-button" class="raised" data-pane="episodes" aria-pressed="false">Episodentexte</button>
-      <button is="emby-button" class="raised" data-pane="seasonids" aria-pressed="false">Staffel-IDs prüfen</button>
       <button is="emby-button" class="raised" data-pane="order" aria-pressed="false">Startseiten-Reihenfolge</button>
     </nav>
     <section data-panel="files">
@@ -83,6 +81,22 @@
     <h2 data-id="report-title">Ergebnisse</h2>
     <p data-id="summary">Bericht wird geladen …</p>
     <section data-id="report" hidden>
+      <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1.5em 0;align-items:end">
+        <label>Bibliothek<select is="emby-select" data-id="library"><option value="">Alle Bibliotheken</option></select></label>
+        <label>Typ<select is="emby-select" data-id="kind">
+          <option value="">Alle Typen</option><option value="Serie">Serie</option><option value="Staffel">Staffel</option>
+          <option value="Film">Film</option><option value="Titel">Titel</option><option value="Episode">Episode</option>
+          <option value="Videodatei">Videodatei</option><option value="Datei">Datei</option><option value="Pfad">Pfad</option><option value="Bibliothek">Bibliothek</option>
+        </select></label>
+        <label>Befund<select is="emby-select" data-id="code">
+          <option value="">Alle Befunde</option><option value="NoVideo">Ohne Video</option>
+          <option value="OnlyExtras">Nur Trailer und Extras</option>
+          <option value="MissingNfo">NFO fehlt</option>
+          <option value="MissingCover">Poster fehlt</option><option value="PlaceholderCover">Platzhaltercover</option><option value="MissingSeason">Staffelordner fehlt</option>
+          <option value="Unchecked">Ungeprüft</option><option value="Layout">Ablage prüfen</option>
+        </select></label>
+        <label>Pfad durchsuchen<input is="emby-input" type="search" data-id="search"></label>
+      </div>
       <div class="sc-facets" data-id="facets" role="group" aria-label="Befunde filtern"></div>
       <div class="sc-card">
         <h3>Auswahl bearbeiten</h3>
@@ -95,6 +109,7 @@
           <button is="emby-button" class="raised" data-action="delete-empty-folders">Ordner ohne Video löschen …</button>
           <button is="emby-button" class="raised" data-action="images">Fehlende Bilder holen …</button>
         </div>
+        <label style="display:block;margin-top:1em"><input type="checkbox" data-id="use-placeholder" checked> Platzhalter einsetzen, falls kein echtes Poster gefunden wird</label>
         <label style="display:block;margin-top:1em"><input type="checkbox" data-id="cleanup-movies" checked> Beim Löschen defekter Verknüpfungen anschließend videolose Filmordner samt Begleitdateien entfernen</label>
       </div>
       <div class="sc-card" data-id="action-report" hidden>
@@ -113,17 +128,6 @@
         <button is="emby-button" class="raised button-submit" data-action="confirm-action">Ausgewählte Aktion starten</button>
       </dialog>
       <details><summary>Geprüfte Bibliothekspfade</summary><ul data-id="roots"></ul></details>
-      <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1.5em 0;align-items:end">
-        <label>Bibliothek<select is="emby-select" data-id="library"><option value="">Alle Bibliotheken</option></select></label>
-        <label>Befund<select is="emby-select" data-id="code">
-          <option value="">Alle Befunde</option><option value="NoVideo">Ohne Video</option>
-          <option value="OnlyExtras">Nur Trailer und Extras</option>
-          <option value="MissingNfo">NFO fehlt</option>
-          <option value="MissingCover">Poster fehlt</option><option value="PlaceholderCover">Platzhaltercover</option><option value="MissingSeason">Staffelordner fehlt</option>
-          <option value="Unchecked">Ungeprüft</option><option value="Layout">Ablage prüfen</option>
-        </select></label>
-        <label>Pfad durchsuchen<input is="emby-input" type="search" data-id="search"></label>
-      </div>
       <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
         <thead><tr><th>Auswahl</th><th>Befund</th><th>Bibliothek</th><th>Typ</th><th>Pfad</th></tr></thead><tbody data-id="rows"></tbody>
       </table></div>
@@ -187,126 +191,6 @@
         <button is="emby-button" class="raised" data-date="back">Zurück</button>
         <button is="emby-button" class="raised" data-date="next">Weiter</button>
       </section>
-    </section>
-    <section data-panel="episodes" hidden>
-      <h2>Episodentitel und Beschreibungen</h2>
-      <p>Ruft Texte von den aktiven Metadatenanbietern deiner Bibliotheken ab: zuerst Deutsch, dann Englisch, dann die Originalsprache der Serie. Die Reihenfolge gilt für Titel und Beschreibung einzeln.</p>
-      <p>„Episodentexte prüfen“ speichert passende Texte direkt. Standardmäßig werden leere Titel, Bezeichnungen wie „Folge 1“ und fehlende Beschreibungen ergänzt. Ohne passende Anbieterinformationen bleibt der bisherige Wert erhalten. Gesperrte Episoden und gesperrte Felder werden nicht geändert.</p>
-      <details class="sc-card">
-        <summary data-episode="selection-summary">Freigegebene Bibliotheken</summary>
-        <fieldset data-episode="libraries"><legend>Serien und gemischte Bibliotheken</legend></fieldset>
-        <label style="display:block;margin:1em 0"><input type="checkbox" data-episode="replace"> Auch vorhandene Titel und Beschreibungen nach der Sprachreihenfolge neu abrufen und ersetzen</label>
-        <button is="emby-button" class="raised" data-episode="save" disabled>Einstellungen speichern</button>
-        <p data-episode="settings-note" role="status"></p>
-      </details>
-      <div class="sc-card">
-        <button is="emby-button" class="raised button-submit" data-episode="start" disabled>Episodentexte prüfen</button>
-        <button is="emby-button" class="raised" data-episode="pause" hidden>Pausieren</button>
-        <button is="emby-button" class="raised" data-episode="resume" hidden>Fortsetzen</button>
-        <button is="emby-button" class="raised" data-episode="abort" hidden>Lauf beenden</button>
-        <p role="status" data-episode="status">Wird geladen …</p>
-        <progress data-episode="progress" max="100" value="0" hidden></progress>
-        <p class="sc-path" data-episode="current"></p>
-      </div>
-      <p role="alert" data-episode="error"></p>
-      <section data-episode="report" hidden>
-        <h2>Letzter Lauf</h2>
-        <p>Änderungen werden während des Laufs gespeichert und hier protokolliert. Pausieren und Fortsetzen behält die Arbeitsliste; ein neuer Start ersetzt den Bericht und verwirft alte Vorschläge. Bereits gespeicherte Texte bleiben erhalten. Jellyfins NFO-Einstellungen gelten weiterhin; ein späterer Metadaten-Refresh kann Texte erneut ändern.</p>
-        <p data-episode="counts"></p>
-        <label>Ergebnis <select is="emby-select" data-episode="filter">
-          <option value="">Alle Ergebnisse</option><option value="Proposed">Alter Vorschlag</option><option value="Writing">Schreibt</option>
-          <option value="Changed">Geändert</option><option value="Missing">Texte fehlen beim Anbieter</option>
-          <option value="Unchanged">Unverändert</option><option value="Skipped">Übersprungen</option>
-          <option value="Conflict">Zwischenzeitlich geändert</option><option value="Failed">Fehlgeschlagen</option>
-        </select></label>
-        <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
-          <thead><tr><th>Episode</th><th>Bisher</th><th>Abgerufene Texte</th><th>Ergebnis</th></tr></thead>
-          <tbody data-episode="rows"></tbody>
-        </table></div>
-        <p data-episode="range" aria-live="polite"></p>
-        <button is="emby-button" class="raised" data-episode="back">Zurück</button>
-        <button is="emby-button" class="raised" data-episode="next">Weiter</button>
-      </section>
-    </section>
-    <section data-panel="seasonids" hidden>
-      <h2>Staffel-IDs prüfen</h2>
-      <p><strong>Prüfung bleibt rein lesend.</strong> Vergleicht TVDB- und TMDB-Kennungen von Staffeln mit ihren Serien und season.nfo-Dateien. Nach Abschluss kannst du bestätigte Treffer auswählen und die Reparatur direkt starten. Es werden ausschließlich Staffeln verarbeitet; Episoden werden nicht geprüft oder aktualisiert.</p>
-      <details class="sc-card">
-        <summary data-season="selection-summary">Bibliotheken für die Prüfung</summary>
-        <fieldset data-season="libraries"><legend>Serien und gemischte Bibliotheken ausdrücklich auswählen</legend></fieldset>
-        <label style="display:block;margin:1em 0"><input type="checkbox" data-season="all"> Auch lokal unauffällige Staffelkennungen beim Anbieter prüfen (mehr Anfragen)</label>
-        <p>Standardmäßig werden nur lokale Verdachtsfälle extern geprüft. Gleiche Zahlen sind zunächst ein Verdacht. Die Zuordnung wird anhand von Serie, Staffelnummer und Reihenfolge geprüft. Fehlende Anbieter, nicht unterstützte Versionen und unklare Reihenfolgen werden ausgewiesen.</p>
-        <button is="emby-button" class="raised" data-season="save" disabled>Auswahl speichern</button>
-        <p data-season="settings-note" role="status"></p>
-      </details>
-      <div class="sc-card">
-        <button is="emby-button" class="raised button-submit" data-season="start" disabled>Prüfung starten</button>
-        <button is="emby-button" class="raised" data-season="pause" hidden>Pause</button>
-        <button is="emby-button" class="raised button-submit" data-season="resume" hidden>Fortsetzen</button>
-        <button is="emby-button" class="raised" data-season="abort" hidden>Prüfung beenden</button>
-        <p role="status" data-season="status">Wird geladen …</p>
-        <progress data-season="progress" max="100" value="0" hidden></progress>
-        <p class="sc-path" data-season="current"></p>
-        <p class="sc-path" data-season="environment"></p>
-      </div>
-      <p role="alert" data-season="error"></p>
-      <section data-season="report" hidden>
-        <h2>Prüfbericht</h2>
-        <label>Lauf <select is="emby-select" data-season="history"></select></label>
-        <p data-season="counts"></p>
-        <p>„Bestätigte Abweichung“ bedeutet: Die vorhandene Kennung passt nicht zur eindeutig ermittelten Staffel der gespeicherten Serie. Nicht extern geprüfte Einträge gelten nicht als bestätigt korrekt. Für eine gewählte Staffel werden alle bestätigten TVDB-/TMDB-Abweichungen zusammen repariert.</p>
-        <div class="sc-card">
-          <label><input type="checkbox" data-season="repair-all"> Alle bestätigten Staffeln dieses Prüflaufs passend zur Serien-/Pfadsuche auswählen (unabhängig vom Anbieter- und Ergebnisfilter)</label>
-          <p data-season="selected-count">0 Staffeln ausgewählt</p>
-          <button is="emby-button" class="raised button-submit" data-season="repair-preview" disabled>Ausgewählte Staffeln reparieren</button>
-          <p>Startet die Reparatur direkt im Hintergrund, ohne weitere Vorschau. Jede Staffel wird vor der Änderung erneut geprüft und gesichert. Bis zu fünf Serien-Jobs laufen parallel.</p>
-          <button is="emby-button" class="raised" data-season="clear-selection">Auswahl aufheben</button>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:1em;margin:1em 0">
-          <label>Ergebnis <select is="emby-select" data-season="filter">
-            <option value="">Alle Ergebnisse</option><option value="VerifiedWrong">Bestätigte Abweichung</option>
-            <option value="Suspect">Lokaler Verdacht</option><option value="Correct">Bestätigt passend</option>
-            <option value="NotChecked">Nicht extern geprüft</option><option value="Missing">Kennung fehlt</option>
-            <option value="Unclear">Unklar / widersprüchlich</option><option value="Unavailable">Anbieter / Zuordnung nicht verfügbar</option>
-            <option value="ProviderError">Anbieterfehler</option><option value="Conflict">Zwischenzeitlich geändert</option><option value="Skipped">Übersprungen</option>
-          </select></label>
-          <label>Anbieter <select is="emby-select" data-season="provider"><option value="">TVDB und TMDB</option><option value="Tvdb">TVDB</option><option value="Tmdb">TMDB</option></select></label>
-          <label>Serie oder Pfad <input is="emby-input" type="search" data-season="search"></label>
-        </div>
-        <button is="emby-button" class="raised" data-season="copy">Sichtbare Ergebnisse kopieren</button>
-        <p role="status" data-season="note"></p>
-        <textarea data-season="copytext" rows="8" readonly hidden style="width:100%" aria-label="Sichtbare Ergebnisse zum Kopieren"></textarea>
-        <div style="overflow-x:auto"><table style="width:100%;text-align:left;border-spacing:0 .7em">
-          <thead><tr><th>Serie / Staffel und Auswahl</th><th>Anbieter</th><th>Jellyfin / NFO bisher</th><th>Ermittelte Staffel-ID</th><th>Ergebnis und Nachweis</th></tr></thead>
-          <tbody data-season="rows"></tbody>
-        </table></div>
-        <p data-season="range" aria-live="polite"></p>
-        <button is="emby-button" class="raised" data-season="back">Zurück</button>
-        <button is="emby-button" class="raised" data-season="next">Weiter</button>
-      </section>
-      <section class="sc-card" data-season="repair-report" hidden>
-        <h2>Reparaturen und Rücknahme</h2>
-        <label>Lauf <select is="emby-select" data-season="repair-history"></select></label>
-        <p role="status" data-season="repair-status"></p>
-        <progress data-season="repair-progress" max="100" value="0" hidden></progress>
-        <p data-season="repair-counts"></p>
-        <button is="emby-button" class="raised" data-season="repair-pause" hidden>Reparatur pausieren</button>
-        <button is="emby-button" class="raised" data-season="repair-resume" hidden>Reparatur fortsetzen</button>
-        <button is="emby-button" class="raised" data-season="repair-abort" hidden>Lauf beenden</button>
-        <button is="emby-button" class="raised" data-season="undo-preview" hidden>Rücknahme eigener Änderungen vorbereiten …</button>
-        <pre data-season="repair-log" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-        <p data-season="repair-range"></p>
-        <button is="emby-button" class="raised" data-season="repair-back">Zurück</button>
-        <button is="emby-button" class="raised" data-season="repair-next">Weiter</button>
-      </section>
-      <dialog data-season="repair-dialog">
-        <h2 data-season="repair-title">Reparaturvorschau</h2>
-        <p data-season="repair-description"></p>
-        <textarea data-season="repair-paths" rows="12" readonly style="width:100%" aria-label="Ausgewählte Staffeln und Kennungen"></textarea>
-        <p>Sicherungen liegen im Jellyfin-Datenverzeichnis unter shelfcheck/season-repairs. Zwischenzeitlich geänderte Einträge werden ausgelassen. Ein Anbieter- oder Schreibfehler führt zur Wiederherstellung; unvollständige Schritte werden gesondert gemeldet.</p>
-        <button is="emby-button" class="raised" data-season="repair-close">Zurück</button>
-        <button is="emby-button" class="raised button-submit" data-season="repair-confirm">Ausgewählte Staffeln reparieren</button>
-      </dialog>
     </section>
     <section data-panel="order" hidden>
       <h2>Kürzlich hinzugefügt</h2>
@@ -378,6 +262,12 @@
     const field = name => page.querySelector('[data-id="' + name + '"]');
     const button = name => page.querySelector('[data-action="' + name + '"]');
     const labels = { NoVideo: 'Ohne Video', OnlyExtras: 'Nur Trailer und Extras', MissingNfo: 'NFO fehlt', MissingCover: 'Poster fehlt', PlaceholderCover: 'Platzhaltercover', MissingSeason: 'Staffelordner fehlt', Unchecked: 'Ungeprüft', Layout: 'Ablage prüfen' };
+    function findingLabel(code, kind) {
+      const poster = {Serie:'Serienposter', Staffel:'Staffelposter', Film:'Filmposter'}[kind];
+      if (poster && code === 'MissingCover') return poster + ' fehlt';
+      if (poster && code === 'PlaceholderCover') return poster + ' (Platzhalter)';
+      return labels[code] || code;
+    }
     const limit = 50;
     let offset = 0, sequence = 0, timer, typing, taskId, previousRun, generation = 0;
     let active = false, changing = false, scanBusy = false, paused = false, selectionLoaded = false, savedSelection = '';
@@ -391,7 +281,7 @@
       DeleteSeasonFolders:'Die aufgelisteten Staffelordner werden nach vollständiger erneuter Prüfung samt Begleitdateien endgültig entfernt. Übergeordnete Serienordner bleiben erhalten.',
       DeleteSeriesFolders:'Die aufgelisteten Serienordner werden einschließlich ihrer Staffel- und Unterordner sowie aller Begleitdateien endgültig entfernt. Vor jedem Löschen wird der gesamte Inhalt erneut auf Videos, Medienplatzhalter und Verknüpfungen geprüft.',
       DeleteEmptyFolders:'Die aufgelisteten Ordner werden samt Unterordnern und Begleitdateien endgültig entfernt, wenn die vollständige erneute Prüfung keine Videos, Medienplatzhalter, Verknüpfungen oder unlesbaren Bereiche findet. Dies gilt für Filme, Serien, Staffeln und noch nicht zugeordnete Titel. Bibliotheksstämme sind geschützt.',
-      Images:'Jellyfin prüft fehlende Bilder mit den aktivierten Anbietern deiner Bibliotheken. Nach fehlerfreier Postersuche ohne Treffer erhalten Filme und Serien ein Platzhaltercover und Staffeln ein separates Staffelposter. Vorhandene Platzhalter werden erneut nach echten Postern durchsucht. Speicherort und Bildtypen richten sich nach deinen Einstellungen.'
+      Images:'Jellyfin prüft fehlende Bilder mit den aktivierten Anbietern deiner Bibliotheken. Auch für vorhandene Platzhalter wird erneut nach echten Postern gesucht. Speicherort und Bildtypen richten sich nach deinen Einstellungen.'
     };
     let visibleItems = [], actionPlan, bulkBusy = false, actionRevision;
     function updateSelection() {
@@ -414,10 +304,12 @@
       try {
         actionPlan=await jsonRequest('/Preview',{Action:action,AllMatching:field('all-matching').checked,
           Paths:[...selectedPaths],Code:field('code').value,Library:field('library').value,Search:field('search').value,
-          CleanMovieFolders:field('cleanup-movies').checked});
+          Kind:field('kind').value,UsePlaceholder:field('use-placeholder').checked,CleanMovieFolders:field('cleanup-movies').checked});
         field('preview-title').textContent=actionNames[action];
         field('preview-description').textContent=actionPlan.Paths.length.toLocaleString('de-DE')+' Einträge. '+
+          (actionPlan.Kind?'Typ: '+actionPlan.Kind+'. ':'')+
           actionDescriptions[action] +
+          (action==='Images'?(actionPlan.UsePlaceholder?' Nach fehlerfreier Postersuche ohne Treffer wird der passende Platzhalter eingesetzt.':' Platzhalter-Einsatz ist deaktiviert.'):'')+
           (actionPlan.CleanMovieFolders?' Anschließend werden die unten aufgeführten Filmordner erneut geprüft und bei fehlenden Videos samt Begleitdateien entfernt.':'');
         field('preview-paths').value=actionPlan.Paths.join('\n');
         if(actionPlan.MovieFolders?.length)field('preview-paths').value+='\n\nFilmordner zur anschließenden Prüfung\n'+actionPlan.MovieFolders.join('\n');
@@ -463,7 +355,7 @@
       const current = ++sequence;
       try {
         const data = await ApiClient.getJSON(ApiClient.getUrl('ShelfCheck/Report', {
-          code: field('code').value, library: field('library').value, search: field('search').value, offset, limit
+          code: field('code').value, library: field('library').value, kind: field('kind').value, search: field('search').value, offset, limit
         }));
         if (!active || current !== sequence) return;
         field('report').hidden = !data.Available;
@@ -491,7 +383,7 @@
         field('roots').replaceChildren(...roots);
         const facetCounts = data.Counts || {};
         field('facets').replaceChildren(...[['', 'Alle Befunde', Object.values(facetCounts).reduce((sum,n)=>sum+n,0)],
-          ...Object.entries(labels).filter(([code])=>facetCounts[code]).map(([code,label])=>[code,label,facetCounts[code]])].map(([code,label,count])=>{
+          ...Object.keys(labels).filter(code=>facetCounts[code]).map(code=>[code,findingLabel(code,field('kind').value),facetCounts[code]])].map(([code,label,count])=>{
           const filter=document.createElement('button');filter.type='button';filter.textContent=label+' · '+count.toLocaleString('de-DE');
           filter.setAttribute('aria-pressed',String(field('code').value===code));
           filter.onclick=()=>{field('code').value=code;offset=0;selectedPaths.clear();field('all-matching').checked=false;loadReport();};
@@ -501,7 +393,7 @@
         field('rows').replaceChildren(...data.Items.map(item => {
           const tr = document.createElement('tr'), path = cell(item.Path);
           path.style.overflowWrap = 'anywhere';
-          const kind = cell(labels[item.Code] || item.Code);
+          const kind = cell(findingLabel(item.Code,item.Kind));
           const detail = document.createElement('small'); detail.style.display = 'block'; detail.textContent = item.Detail;
           const select=cell('');
           if(eligible(item)) {
@@ -578,7 +470,7 @@
     button('back').onclick = () => { offset = Math.max(0, offset - limit); loadReport(); };
     button('next').onclick = () => { offset += limit; loadReport(); };
     function resetSelection() {selectedPaths.clear();field('all-matching').checked=false;updateSelection();}
-    for (const name of ['library', 'code']) field(name).onchange = () => { resetSelection();offset = 0; loadReport(); };
+    for (const name of ['library', 'code', 'kind']) field(name).onchange = () => { resetSelection();offset = 0; loadReport(); };
     field('search').oninput = () => { resetSelection();clearTimeout(typing); typing = setTimeout(() => { offset = 0; loadReport(); }, 250); };
     button('select-page').onclick=()=>{visibleItems.filter(eligible).forEach(item=>selectedPaths.add(item.Path));loadReport();};
     button('clear-selection').onclick=()=>{resetSelection();loadReport();};
@@ -1031,259 +923,6 @@
       }
     };
     for (const event of ['shelfcheckpane', 'viewshow', 'pageshow']) page.addEventListener(event, show);
-  })();
-  (function () {
-    const pages = document.querySelectorAll('#shelfCheckPage'), page = pages[pages.length - 1];
-    const panel = page.querySelector('[data-panel=episodes]');
-    const ui = name => panel.querySelector('[data-episode=' + name + ']');
-    const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/Episodes' + path, params);
-    const labels = {Proposed:'Alter Vorschlag',Writing:'Schreibt',Changed:'Geändert',Missing:'Texte fehlen',Unchanged:'Unverändert',
-      Skipped:'Übersprungen',Conflict:'Zwischenzeitlich geändert',Failed:'Fehlgeschlagen'};
-    const states = {Running:'Läuft',Waiting:'Wartet auf den Bibliotheksscan',Completed:'Abgeschlossen',
-      Paused:'Pausiert',Cancelled:'Beendet',Interrupted:'Unterbrochen',Failed:'Fehlgeschlagen'};
-    let visible = false, generation = 0, timer, changing = false, loaded = false, data, report, saved = '', offset = 0;
-    const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input => input.value).sort(),Replace:ui('replace').checked});
-    const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),Replace:value.Replace});
-    function controls() {
-      const dirty = loaded && key(settings()) !== saved, busy = !!data?.Busy || changing;
-      const paused = data?.Run?.Mode === 'Sync' && data?.Run?.State === 'Paused';
-      ui('libraries').disabled = busy || paused;
-      ui('replace').disabled = busy || paused;
-      ui('save').disabled = !dirty || busy || paused;
-      ui('start').disabled = !loaded || dirty || busy || paused || !settings().Libraries.length;
-      ui('start').textContent = data?.CanResume ? 'Neuen Abgleich starten' : 'Episodentexte prüfen';
-      ui('pause').hidden = !data?.Busy;
-      ui('resume').hidden = !data?.CanResume || !!data?.Busy;
-      ui('resume').disabled = busy || dirty;
-      ui('pause').disabled = changing;
-      ui('abort').hidden = !data?.Busy && !paused;
-      ui('abort').disabled = changing;
-      ui('selection-summary').textContent = 'Freigegebene Bibliotheken · ' + settings().Libraries.length + ' ausgewählt';
-      ui('settings-note').textContent = dirty ? 'Einstellungen vor dem Abruf speichern.' : '';
-    }
-    function cell(text) { const td = document.createElement('td'); td.textContent = text || ''; return td; }
-    function description(parent, title, text) {
-      if (!text) return;
-      const details = document.createElement('details'), summary = document.createElement('summary'), body = document.createElement('p');
-      summary.textContent = title; body.textContent = text; body.style.whiteSpace = 'pre-wrap';
-      details.append(summary,body); parent.append(details);
-    }
-    function textValue(parent, title, value) {
-      if (!value) return;
-      const line = document.createElement('p'); line.textContent = title + ': ' + value.Text;
-      if (title === 'Beschreibung') description(parent, 'Beschreibung anzeigen', value.Text); else parent.append(line);
-      const source = document.createElement('small'); source.style.display = 'block';
-      source.textContent = title + ' · angefragt: ' + value.Language + ' · ' + value.Provider; parent.append(source);
-    }
-    async function refresh(current) {
-      try {
-        const [next, result] = await Promise.all([ApiClient.getJSON(url()),
-          ApiClient.getJSON(url('/Report',{status:ui('filter').value,offset}))]);
-        if (!visible || current !== generation) return;
-        data = next; report = result;
-        if (!loaded) {
-          page.renderLibraryGroups(ui('libraries'),data.Libraries,item => data.Settings.Libraries.includes(item.Id),controls);
-          ui('replace').checked = data.Settings.Replace; saved = key(data.Settings); loaded = true;
-        }
-        const run = data.Run;
-        ui('status').textContent = run ? (run.Mode === 'Sync' ? 'Episodentexte prüfen' : 'Alter Vorschau-Ablauf') + ' · ' +
-          (states[run.State] || run.State) + ' · ' + run.Done + ' / ' + run.Total + (run.Message ? ' · ' + run.Message : '') : 'Noch kein Abruf gestartet.';
-        if (run?.Mode === 'Sync' && run.Phase === 'Preparing' && data.Busy) ui('status').textContent += ' · Arbeitsliste vorbereiten';
-        ui('current').textContent = run?.CurrentItem || '';
-        ui('progress').hidden = !data.Busy && !data.CanResume; ui('progress').value = run?.Total ? 100 * run.Done / run.Total : 0;
-        ui('report').hidden = !run;
-        ui('counts').textContent = Object.entries(result.Counts).map(([name,count]) => (labels[name] || name) + ': ' + count).join(' · ');
-        ui('rows').replaceChildren(...result.Items.map(row => {
-          const tr = document.createElement('tr'), entry = cell(''), before = cell(row.BeforeTitle), after = cell('');
-          const link = document.createElement('a'); link.textContent = row.Name;
-          link.href = '#/details?id=' + encodeURIComponent(row.Id) + '&serverId=' + encodeURIComponent(ApiClient.serverId()); entry.append(link);
-          if (row.Path) { const path = document.createElement('p'); path.className = 'sc-path'; path.textContent = row.Path; entry.append(path); }
-          description(before,'Bisherige Beschreibung',row.BeforeOverview);
-          textValue(after,'Titel',row.Title); textValue(after,'Beschreibung',row.Overview);
-          const outcome = cell(labels[row.Status] || row.Status); description(outcome,'Hinweise',row.Detail);
-          [entry,before,after,outcome].forEach((td,index) => {td.dataset.label=['Episode','Bisher','Abgerufene Texte','Ergebnis'][index];tr.append(td);});
-          return tr;
-        }));
-        ui('range').textContent = result.Total ? (offset + 1) + '–' + (offset + result.Items.length) + ' von ' + result.Total : 'Keine Ergebnisse für diesen Filter.';
-        ui('back').disabled = offset === 0; ui('next').disabled = offset + result.Items.length >= result.Total;
-        controls();
-      } catch (error) {
-        if (visible && current === generation) ui('error').textContent = 'Episodenabgleich konnte nicht geladen werden. ' + (error.message || error.statusText || '');
-      } finally {
-        if (visible && current === generation) { clearTimeout(timer); timer = setTimeout(() => refresh(current),3000); }
-      }
-    }
-    async function action(path,type='POST',payload) {
-      if (changing) return;
-      changing = true; controls(); ui('error').textContent = '';
-      try {
-        await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload ? JSON.stringify(payload) : undefined});
-        if (path === '/Settings') saved = key(payload);
-        if (path === '/Start') { offset = 0; ui('filter').value = ''; }
-      } catch (error) {
-        let message; try { message = (await error.json()).Message; } catch {}
-        ui('error').textContent = message || error.message || 'Die Aktion konnte nicht gestartet werden.';
-      } finally {
-        changing = false; controls(); clearTimeout(timer); if (visible) refresh(++generation);
-      }
-    }
-    ui('replace').onchange = controls;
-    ui('save').onclick = () => action('/Settings','PUT',settings());
-    ui('start').onclick = () => action('/Start');
-    ui('pause').onclick = () => action('/Pause');
-    ui('resume').onclick = () => action('/Resume');
-    ui('abort').onclick = () => action('/Abort');
-    ui('filter').onchange = () => {offset=0;clearTimeout(timer);refresh(++generation);};
-    ui('back').onclick = () => {offset=Math.max(0,offset-50);clearTimeout(timer);refresh(++generation);};
-    ui('next').onclick = () => {offset+=50;clearTimeout(timer);refresh(++generation);};
-    function show() { if (visible || panel.hidden) return; visible=true;loaded=false;clearTimeout(timer);refresh(++generation); }
-    function hide() { visible=false;++generation;clearTimeout(timer); }
-    page.addEventListener('shelfcheckpane',() => {if(panel.hidden)hide();else show();});
-    for (const event of ['viewshow','pageshow']) page.addEventListener(event,show);
-    for (const event of ['viewhide','pagehide']) page.addEventListener(event,hide);
-  })();
-  (function () {
-    const pages = document.querySelectorAll('#shelfCheckPage'), page = pages[pages.length - 1];
-    const panel = page.querySelector('[data-panel=seasonids]');
-    const ui = name => panel.querySelector('[data-season=' + name + ']');
-    const url = (path = '', params) => ApiClient.getUrl('ShelfCheck/SeasonIds' + path, params);
-    const labels = {VerifiedWrong:'Bestätigte Abweichung',Suspect:'Lokaler Verdacht',Correct:'Bestätigt passend',NotChecked:'Nicht extern geprüft',
-      Missing:'Kennung fehlt',Unclear:'Unklar / widersprüchlich',Unavailable:'Anbieter / Zuordnung nicht verfügbar',ProviderError:'Anbieterfehler',Conflict:'Zwischenzeitlich geändert',Skipped:'Übersprungen'};
-    const states = {Running:'Läuft',Waiting:'Wartet auf Bibliotheksscan',Completed:'Abgeschlossen',Paused:'Pausiert',Stopped:'Beendet'};
-    const phases = {Preparing:'Arbeitsliste vorbereiten',Collecting:'Bestand und NFOs lesen',Verifying:'Zuordnungen prüfen'};
-    let visible=false,generation=0,timer,typing,changing=false,loaded=false,data,report,saved='',offset=0,runId=null;
-    let repairData,repairReport,repairId=null,repairOffset=0,plan;
-    const selected=new Set();
-    const repairLabels={Queued:'Wartet auf Vorbereitung',Pending:'Offen',Writing:'Schreibt',Changed:'Repariert',Restored:'Wiederhergestellt',Failed:'Fehlgeschlagen',Conflict:'Konflikt',RecoveryRequired:'Rücknahme erforderlich'};
-    const settings = () => ({Libraries:[...ui('libraries').querySelectorAll('input:checked')].map(input=>input.value).sort(),VerifyAll:ui('all').checked});
-    const key = value => JSON.stringify({Libraries:[...value.Libraries].sort(),VerifyAll:value.VerifyAll});
-    function controls() {
-      const dirty=loaded&&key(settings())!==saved,busy=!!data?.Busy,paused=data?.Run?.State==='Paused',blocked=busy||paused||changing||!!repairData?.Busy||!!data?.ExternalBusy;
-      ui('libraries').disabled=blocked;ui('all').disabled=blocked;ui('save').disabled=!dirty||blocked;
-      ui('start').disabled=!loaded||blocked||dirty||!settings().Libraries.length;
-      ui('pause').hidden=!busy;ui('resume').hidden=!paused||busy;ui('abort').hidden=!busy&&!paused;
-      for(const name of ['pause','resume','abort'])ui(name).disabled=changing;
-      ui('selection-summary').textContent='Bibliotheken für die Prüfung · '+settings().Libraries.length+' ausgewählt';
-      ui('settings-note').textContent=dirty?'Auswahl vor dem Start speichern.':'';
-      ui('selected-count').textContent=ui('repair-all').checked?'Alle bestätigten Staffeln passend zur Serien-/Pfadsuche':selected.size+' Staffeln ausgewählt';
-      ui('repair-preview').disabled=blocked||dirty||!report?.Run||report.Run.State!=='Completed'||(!selected.size&&!ui('repair-all').checked);
-      ui('repair-preview').textContent=ui('repair-all').checked?'Bestätigte Treffer reparieren':'Ausgewählte Staffeln reparieren';
-      ui('repair-all').disabled=blocked;
-      const repairBusy=!!repairData?.Busy,repairPaused=repairReport?.Run?.State==='Paused';
-      ui('repair-pause').hidden=!repairBusy;ui('repair-resume').hidden=!repairPaused||repairBusy;ui('repair-abort').hidden=!repairPaused&&!repairBusy;
-      ui('undo-preview').hidden=!repairReport||!((repairReport.Counts?.Changed||0)+(repairReport.Counts?.RecoveryRequired||0));
-      for(const name of ['repair-pause','repair-resume','repair-abort','undo-preview'])ui(name).disabled=changing||busy||(name==='undo-preview'&&repairBusy);
-    }
-    function cell(text) {const td=document.createElement('td');td.textContent=text??'';return td;}
-    async function refresh(current) {
-      try {
-        const [next,nextRepairs]=await Promise.all([ApiClient.getJSON(url()),ApiClient.getJSON(url('/Repairs'))]);if(!visible||current!==generation)return;
-        data=next;repairData=nextRepairs;
-        if(!loaded){page.renderLibraryGroups(ui('libraries'),data.Libraries,item=>data.Settings.Libraries.includes(item.Id),controls);
-          ui('all').checked=data.Settings.VerifyAll;saved=key(data.Settings);loaded=true;}
-        const run=data.Run;
-        ui('status').textContent=run?(states[run.State]||run.State)+' · '+(phases[run.Phase]||run.Phase)+' · Bestand '+run.Captured+'/'+run.Total+
-          ' · Staffeln geprüft '+run.Done+'/'+run.Total+(data.Busy&&data.Workers?' · Aktive Jobs: '+data.ActiveWorkers+' / '+data.Workers:'')+(run.Message?' · '+run.Message:''):'Noch keine Prüfung gestartet.';
-        ui('current').textContent=run?.Current||'';ui('environment').textContent=data.Environment||'';
-        ui('progress').hidden=!data.Busy;ui('progress').value=run?.Total?50*(run.Captured+run.Done)/run.Total:0;
-        ui('history').replaceChildren(...data.History.map(item=>new Option(new Date(item.StartedUtc).toLocaleString('de-DE')+' · '+(states[item.State]||item.State),item.Id)));
-        if(runId&&!data.History.some(item=>item.Id===runId))runId=null;
-        ui('history').value=runId||run?.Id||'';ui('report').hidden=!run;
-        controls();
-        const result=await ApiClient.getJSON(url('/Report',{run:runId||undefined,status:ui('filter').value,provider:ui('provider').value,search:ui('search').value,offset}));
-        if(!visible||current!==generation)return;report=result;
-        ui('counts').textContent=Object.entries(result.Counts).map(([name,count])=>(labels[name]||name)+': '+count).join(' · ');
-        ui('rows').replaceChildren(...result.Items.map(row=>{
-          const entry=cell(''),link=document.createElement('a');link.textContent=row.SeriesName+' · '+row.Name+' (Staffel '+(row.Number??'?')+')';
-          if(row.Status==='VerifiedWrong'){
-            const check=document.createElement('input');check.type='checkbox';check.checked=selected.has(row.Id);check.disabled=!!data.Busy||!!repairData.Busy||ui('repair-all').checked;
-            check.setAttribute('aria-label','Staffel auswählen: '+row.SeriesName+' '+row.Name);
-            check.onchange=()=>{if(check.checked)selected.add(row.Id);else selected.delete(row.Id);ui('rows').querySelectorAll('input[data-item="'+row.Id+'"]').forEach(input=>input.checked=check.checked);controls();};
-            check.dataset.item=row.Id;entry.append(check);
-          }
-          link.href='#/details?id='+encodeURIComponent(row.Id)+'&serverId='+encodeURIComponent(ApiClient.serverId());entry.append(link);
-          const path=document.createElement('p');path.className='sc-path';path.textContent=row.Path||'';entry.append(path);
-          const before=cell('Jellyfin: '+(row.CurrentId||'—'));
-          for(const value of row.NfoValues){const line=document.createElement('p');line.textContent='NFO '+value.Tag+': '+value.Value;before.append(line);}
-          const outcome=cell(labels[row.Status]||row.Status),detail=document.createElement('p');detail.textContent=row.Detail;outcome.append(detail);
-          const evidence=document.createElement('small');evidence.textContent='Reihenfolge: '+(row.Order||'Anbieterstandard')+(row.Version?' · Anbieter '+row.Version:'');outcome.append(evidence);
-          const tr=document.createElement('tr');[entry,cell(row.Provider.toUpperCase()+' · Serien-ID: '+(row.SeriesProviderId||'—')),before,cell(row.ExpectedId||'—'),outcome].forEach((td,index)=>{
-            td.dataset.label=['Serie / Staffel','Anbieter','Jellyfin / NFO bisher','Ermittelte Staffel-ID','Ergebnis und Nachweis'][index];tr.append(td);});return tr;
-        }));
-        ui('range').textContent=result.Total?(offset+1)+'–'+(offset+result.Items.length)+' von '+result.Total:'Keine Ergebnisse für diesen Filter.';
-        ui('back').disabled=offset===0;ui('next').disabled=offset+result.Items.length>=result.Total;
-        ui('repair-report').hidden=!repairData.Run;
-        if(repairData.Run){
-          if(repairId&&!repairData.History.some(item=>item.Id===repairId))repairId=null;
-          ui('repair-history').replaceChildren(...repairData.History.map(item=>new Option(new Date(item.CreatedUtc).toLocaleString('de-DE')+' · '+(item.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[item.State]||item.State),item.Id)));
-          ui('repair-history').value=repairId||repairData.Run.Id;
-          const details=await ApiClient.getJSON(url('/Repairs/'+(repairId||repairData.Run.Id),{offset:repairOffset}));if(!visible||current!==generation)return;
-          repairReport=details;const job=repairData.Run;
-          ui('repair-progress').hidden=!repairData.Busy;ui('repair-progress').value=job.Total?100*job.Done/job.Total:0;
-          ui('repair-status').textContent=(job.Mode==='Undo'?'Rücknahme':'Reparatur')+' · '+(states[job.State]||job.State)+' · '+job.Done+'/'+job.Total+(repairData.Busy&&repairData.Workers?' · Aktive Serien-Jobs: '+repairData.ActiveWorkers+' / '+repairData.Workers:'')+(job.Current?' · '+job.Current:'')+(job.Message?' · '+job.Message:'');
-          ui('repair-counts').textContent=Object.entries(details.Counts).map(([name,count])=>(repairLabels[name]||name)+': '+count).join(' · ');
-          ui('repair-log').textContent=details.Items.map(row=>(repairLabels[row.Status]||row.Status)+' · '+row.SeriesName+' · '+row.Name+'\n'+
-            Object.entries(row.Expected).map(([provider,value])=>provider+': '+(row.Before.Ids[provider]||'—')+' → '+value).join(' · ')+'\n'+row.NfoPath+(row.Detail?'\n'+row.Detail:'')).join('\n\n');
-          ui('repair-range').textContent=details.Total?(repairOffset+1)+'–'+(repairOffset+details.Items.length)+' von '+details.Total:'';
-          ui('repair-back').disabled=repairOffset===0;ui('repair-next').disabled=repairOffset+details.Items.length>=details.Total;
-        }
-        controls();
-      }catch(error){if(visible&&current===generation)ui('error').textContent='Staffel-ID-Prüfung konnte nicht geladen werden. '+(error.message||error.statusText||'');}
-      finally{if(visible&&current===generation){clearTimeout(timer);timer=setTimeout(()=>refresh(current),3000);}}
-    }
-    async function action(path,type='POST',payload) {
-      if(changing)return;changing=true;controls();ui('error').textContent='';
-      try{await ApiClient.fetch({url:url(path),type,contentType:'application/json',data:payload?JSON.stringify(payload):undefined});
-        if(path==='/Settings')saved=key(payload);if(path==='/Start'){runId=null;offset=0;selected.clear();ui('repair-all').checked=false;ui('filter').value='';}
-        if(path==='/Repairs/Start'){repairId=null;repairOffset=0;selected.clear();ui('repair-all').checked=false;}}
-      catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Die Aktion konnte nicht gestartet werden.';}
-      finally{changing=false;controls();clearTimeout(timer);if(visible)refresh(++generation);}
-    }
-    function reload(){offset=0;clearTimeout(timer);if(visible)refresh(++generation);}
-    ui('all').onchange=controls;ui('save').onclick=()=>action('/Settings','PUT',settings());
-    for(const [name,path] of [['start','Start'],['pause','Pause'],['resume','Resume'],['abort','Abort']])ui(name).onclick=()=>action('/'+path);
-    ui('history').onchange=()=>{runId=ui('history').value||null;selected.clear();ui('repair-all').checked=false;reload();};ui('filter').onchange=reload;ui('provider').onchange=reload;
-    ui('search').oninput=()=>{clearTimeout(typing);typing=setTimeout(reload,300);};
-    ui('back').onclick=()=>{offset=Math.max(0,offset-50);clearTimeout(timer);refresh(++generation);};
-    ui('next').onclick=()=>{offset+=50;clearTimeout(timer);refresh(++generation);};
-    ui('copy').onclick=async()=>{
-      if(!report?.Run)return;
-      const text=['ShelfCheck · Staffel-ID-Prüfung · rein lesend',report.Run.Environment,'Lauf: '+report.Run.Id,
-        ...report.Items.map(row=>row.SeriesName+' · '+row.Name+' · '+row.Provider+' · '+(labels[row.Status]||row.Status)+
-          '\nSerien-ID beim Anbieter: '+(row.SeriesProviderId||'—')+'\nJellyfin: '+(row.CurrentId||'—')+' · Ermittelte ID: '+(row.ExpectedId||'—')+'\nNFO: '+row.NfoValues.map(value=>value.Tag+'='+value.Value).join(', ')+
-          '\n'+row.Detail+'\nPfad: '+(row.Path||'')+'\nJellyfin-ID: '+row.Id)].join('\n\n');
-      try{await navigator.clipboard.writeText(text);ui('note').textContent='Sichtbare Ergebnisse kopiert.';}
-      catch{ui('copytext').hidden=false;ui('copytext').value=text;ui('copytext').focus();ui('copytext').select();}
-    };
-    async function prepareRepair(undo=false){
-      changing=true;controls();ui('error').textContent='';
-      try{
-        const path=undo?'/Repairs/'+repairReport.Run.Id+'/UndoPreview':'/Repairs/Preview';
-        const response=await ApiClient.fetch({url:url(path),type:'POST',contentType:'application/json',data:undo?undefined:JSON.stringify({AuditRun:report.Run.Id,Ids:[...selected],AllMatching:ui('repair-all').checked,Search:ui('search').value})});
-        plan=await response.json();repairId=plan.Run.Id;repairOffset=0;
-        ui('repair-title').textContent=undo?'Rücknahmevorschau':'Reparaturvorschau';
-        ui('repair-description').textContent=plan.Total+' Staffeln. '+(undo?'Stellt ausschließlich eigene Kennungsänderungen und gesicherte Original-NFOs wieder her.':'Verarbeitet Serie für Serie: Original-NFO sichern und aus dem Ordner nehmen, bestätigte Staffelkennungen zurücksetzen, über die Staffelprovider neu abrufen und eine neue NFO mit den bestätigten Kennungen erstellen. Alle übrigen NFO-Inhalte bleiben erhalten; bei fehlender NFO wird eine neue aus vorhandenen Staffelwerten erzeugt. Episoden werden nicht aktualisiert.');
-        ui('repair-paths').value=plan.Items.map(row=>row.SeriesName+' · '+row.Name+'\n'+Object.entries(row.Expected).map(([key,value])=>key+': '+(row.Before.Ids[key]||'—')+' → '+value).join(' · ')+'\n'+row.NfoPath).join('\n\n');
-        ui('repair-confirm').textContent=undo?'Eigene Änderungen zurücknehmen':'Ausgewählte Staffeln reparieren';ui('repair-dialog').showModal();
-      }catch(error){let message;try{message=(await error.json()).Message;}catch{}ui('error').textContent=message||error.message||'Vorschau konnte nicht erstellt werden.';}
-      finally{changing=false;controls();}
-    }
-    ui('repair-all').onchange=()=>{ui('rows').querySelectorAll('input').forEach(input=>input.disabled=ui('repair-all').checked);controls();};
-    ui('repair-preview').onclick=()=>action('/Repairs/Start','POST',{AuditRun:report.Run.Id,Ids:[...selected],AllMatching:ui('repair-all').checked,Search:ui('search').value});
-    ui('undo-preview').onclick=()=>prepareRepair(true);
-    ui('clear-selection').onclick=()=>{selected.clear();ui('repair-all').checked=false;reload();};
-    ui('repair-close').onclick=()=>ui('repair-dialog').close();
-    ui('repair-confirm').onclick=()=>{if(!plan)return;ui('repair-dialog').close();action('/Repairs/'+plan.Run.Id+'/Start');};
-    ui('repair-pause').onclick=()=>action('/Repairs/Pause');ui('repair-abort').onclick=()=>action('/Repairs/Abort');
-    ui('repair-resume').onclick=()=>action('/Repairs/'+repairReport.Run.Id+'/Resume');
-    ui('repair-history').onchange=()=>{repairId=ui('repair-history').value;repairOffset=0;reload();};
-    ui('repair-back').onclick=()=>{repairOffset=Math.max(0,repairOffset-50);reload();};
-    ui('repair-next').onclick=()=>{repairOffset+=50;reload();};
-    function show(){if(visible||panel.hidden)return;visible=true;loaded=false;clearTimeout(timer);refresh(++generation);}
-    function hide(){visible=false;++generation;clearTimeout(timer);clearTimeout(typing);}
-    page.addEventListener('shelfcheckpane',()=>{if(panel.hidden)hide();else show();});
-    for(const event of ['viewshow','pageshow'])page.addEventListener(event,show);
-    for(const event of ['viewhide','pagehide'])page.addEventListener(event,hide);
   })();
   </script>
 </div>

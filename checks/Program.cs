@@ -75,15 +75,7 @@ try
         throw new InvalidOperationException("NFO existence, alternate names, extras or nested movies were handled incorrectly.");
     Console.WriteLine("NFO existence checks passed; empty NFOs count as present without content validation.");
     DateStoreChecks.Run(Path.Join(root.FullName, "DateStore"));
-    await EpisodeTextChecks.Run(Path.Join(root.FullName, "EpisodeStore"));
-    await EpisodeSyncChecks.Run(Path.Join(root.FullName, "EpisodeSync"));
-    await EpisodeBulkChecks.Run(Path.Join(root.FullName, "EpisodeBulk"));
-    await EpisodeProviderChecks.Run();
-    await SeasonIdChecks.Run(Path.Join(root.FullName, "SeasonIds"));
-    await SeasonRepairChecks.Run(Path.Join(root.FullName, "SeasonRepair"));
-    await SeasonParallelChecks.Run(Path.Join(root.FullName, "SeasonParallel"));
-    await SeasonQueueChecks.Run(Path.Join(root.FullName, "SeasonQueue"));
-    await SeasonProviderConcurrencyChecks.Run();
+    await PosterFilterChecks.Run(Path.Join(root.FullName, "PosterFilter"));
     var calls = new List<string>();
     PosterSource Source(string name, PosterAttempt outcome) => new(name, _ =>
     {

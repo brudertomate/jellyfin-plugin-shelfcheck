@@ -37,7 +37,7 @@ public sealed class ReportController(ReportStore store, ILibraryManager librarie
     [HttpGet("Report")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public IActionResult Get([FromQuery] string? code, [FromQuery] string? library, [FromQuery] string? search,
-        [FromQuery] int offset = 0, [FromQuery] int limit = 50)
+        [FromQuery] int offset = 0, [FromQuery] int limit = 50, [FromQuery] string? kind = null)
     {
         var report = store.Current;
         if (report is null) return Ok(new { Available = false });
@@ -45,6 +45,7 @@ public sealed class ReportController(ReportStore store, ILibraryManager librarie
         var knownPlaceholders = placeholders.Snapshot;
         var scoped = report.Findings.Select(f => PlaceholderIndex.Decorate(f, knownPlaceholders)).Where(f =>
             (string.IsNullOrEmpty(library) || f.Library == library) &&
+            (string.IsNullOrEmpty(kind) || f.Kind == kind) &&
             (string.IsNullOrEmpty(search) || f.Path.Contains(search, StringComparison.OrdinalIgnoreCase))).ToArray();
         var counts = scoped.GroupBy(f => f.Code).ToDictionary(group => group.Key, group => group.Count());
         var matches = scoped.Where(f => string.IsNullOrEmpty(code) || f.Code == code).ToArray();

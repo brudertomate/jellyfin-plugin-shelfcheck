@@ -12,9 +12,9 @@ using Microsoft.Extensions.Logging;
 namespace ShelfCheck;
 
 public sealed record ActionRequest(string Action, bool AllMatching, string[]? Paths, string? Code, string? Library, string? Search,
-    bool CleanMovieFolders = false);
+    bool CleanMovieFolders = false, string? Kind = null, bool UsePlaceholder = true);
 public sealed record ActionPlan(Guid Id, string Action, DateTime CreatedUtc, string[] Paths, LibraryRoot[] Roots,
-    bool CleanMovieFolders = false, string[]? MovieFolders = null);
+    bool CleanMovieFolders = false, string[]? MovieFolders = null, string? Kind = null, bool UsePlaceholder = true);
 public sealed record ActionResult(string Path, string State, string Detail);
 public sealed class ActionStatus
 {
@@ -67,6 +67,7 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
             (request.AllMatching || selected.Contains(f.Path)) &&
             (string.IsNullOrEmpty(request.Code) || f.Code == request.Code) &&
             (string.IsNullOrEmpty(request.Library) || f.Library == request.Library) &&
+            (string.IsNullOrEmpty(request.Kind) || f.Kind == request.Kind) &&
             (string.IsNullOrEmpty(request.Search) || f.Path.Contains(request.Search, StringComparison.OrdinalIgnoreCase)))
             .Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
         if (matches.Length == 0) throw new InvalidOperationException("Die Auswahl enthält keine passenden Befunde.");
@@ -77,7 +78,8 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
             var cleanup = request.Action == "DeleteLinks" && request.CleanMovieFolders;
             var movieFolders = cleanup ? matches.Select(path => MovieFolderForLink(path, roots))
                 .OfType<string>().Distinct(StringComparer.Ordinal).ToArray() : [];
-            _plan = new(Guid.NewGuid(), request.Action, DateTime.UtcNow, matches, roots, cleanup, movieFolders);
+            _plan = new(Guid.NewGuid(), request.Action, DateTime.UtcNow, matches, roots, cleanup, movieFolders,
+                request.Kind, request.UsePlaceholder);
             return _plan;
         }
     }
@@ -140,7 +142,7 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
                         "DeleteSeasonFolders" => DeleteSeasonFolder(path, plan.Roots, token),
                         "DeleteSeriesFolders" => DeleteSeriesFolder(path, plan.Roots, token),
                         "DeleteEmptyFolders" => DeleteEmptyFolder(path, plan.Roots, token),
-                        _ => await RefreshImages(path, refreshed, token)
+                        _ => await RefreshImages(path, plan, refreshed, token)
                     };
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -384,7 +386,7 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
         return new(path, "Succeeded", detail);
     }
 
-    private async Task<ActionResult> RefreshImages(string path, HashSet<Guid> refreshed, CancellationToken token)
+    private async Task<ActionResult> RefreshImages(string path, ActionPlan plan, HashSet<Guid> refreshed, CancellationToken token)
     {
         var item = libraries.FindByPath(path, null);
         if ((item is null || item.GetType() == typeof(Folder)) && Directory.Exists(path))
@@ -400,6 +402,9 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
         }
         if (item is null || item is Folder && item is not MediaBrowser.Controller.Entities.TV.Series && item is not MediaBrowser.Controller.Entities.TV.Season)
             return new(path, "Skipped", "Kein passender Titel in Jellyfin gefunden. Zuerst die Bibliothek einlesen.");
+        if ((plan.Kind == "Serie" && item is not MediaBrowser.Controller.Entities.TV.Series) ||
+            (plan.Kind == "Staffel" && item is not MediaBrowser.Controller.Entities.TV.Season))
+            return new(path, "Skipped", "Jellyfin ordnet den Pfad einem anderen Typ als dem gewählten Posterfilter zu.");
         if (!refreshed.Add(item.Id)) return new(path, "Skipped", "Dieser Jellyfin-Eintrag wurde in diesem Lauf bereits bearbeitet.");
         var before = item.ImageInfos.Length;
         await providers.RefreshSingleItem(item, new MetadataRefreshOptions(new DirectoryService(fileSystem))
@@ -412,7 +417,7 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
             ForceSave = true
         }, token);
         var after = libraries.GetItemById(item.Id) ?? item;
-        var fallbackResult = await posterFallback.Fill(after, path, token);
+        var fallbackResult = await posterFallback.Fill(after, path, token, plan.UsePlaceholder);
         if (fallbackResult is not null) return fallbackResult;
         return after.HasImage(ImageType.Primary)
             ? new(path, "Succeeded", $"Bilder geprüft. Poster in Jellyfin vorhanden. {Math.Max(0, after.ImageInfos.Length - before)} zusätzliche Bilder.")

@@ -11,7 +11,7 @@ namespace ShelfCheck;
 
 public sealed class PosterFallback(ILibraryManager libraries, IProviderManager providers, IFileSystem fileSystem, PlaceholderIndex index)
 {
-    public async Task<ActionResult?> Fill(BaseItem item, string reportPath, CancellationToken token)
+    public async Task<ActionResult?> Fill(BaseItem item, string reportPath, CancellationToken token, bool usePlaceholder = true)
     {
         if (item is not (Movie or Series or Season)) return null;
         if (HasRealPoster(item)) { index.Set(reportPath, false); return null; }
@@ -42,6 +42,8 @@ public sealed class PosterFallback(ILibraryManager libraries, IProviderManager p
             index.Set(reportPath, false);
             return new(reportPath, "Succeeded", "Echtes Poster ist inzwischen vorhanden.");
         }
+        if (!usePlaceholder)
+            return new(reportPath, "Skipped", "Alle aktiven Posteranbieter geprüft. Kein echtes Poster verfügbar. Platzhalter sind für diesen Lauf deaktiviert.");
         var kind = item is Season ? PlaceholderKind.Season : PlaceholderKind.Cover;
         var current = item.GetImageInfo(ImageType.Primary, 0);
         if (current is not null && File.Exists(current.Path) && PlaceholderImages.Identify(current.Path) == kind)
