@@ -13,16 +13,19 @@ public static class PosterFilterChecks
         var secondSeries = Path.Combine(root, "TV", "Second Series");
         var season = Path.Combine(series, "Season 01");
         var movie = Path.Combine(root, "Movies", "Movie");
+        var looseMovie = Path.Combine(root, "Movies", "Loose.mkv");
         var existingPlaceholder = Path.Combine(root, "TV", "Series with placeholder");
         var paths = DispatchProxy.Create<IApplicationPaths, TestPaths>();
         ((TestPaths)(object)paths).Root = root;
         var store = new ReportStore(paths);
         await store.PublishAsync(new Report
         {
+            Roots = [new("Movies", Path.Combine(root, "Movies"), "movies")],
             Findings = [new("TV", series, "Serie", "MissingCover", ""),
                 new("TV", secondSeries, "Serie", "MissingCover", ""),
                 new("TV", season, "Staffel", "MissingCover", ""),
                 new("Movies", movie, "Film", "MissingCover", ""),
+                new("Movies", looseMovie, "Videodatei", "MissingCover", ""),
                 new("TV", existingPlaceholder, "Serie", "MissingCover", "")]
         }, CancellationToken.None);
         // Load the saved report as it would be read after a plugin update.
@@ -38,7 +41,9 @@ public static class PosterFilterChecks
             report.GetProperty("Counts").GetProperty("MissingCover").GetInt32() != 2 ||
             report.GetProperty("Counts").GetProperty("PlaceholderCover").GetInt32() != 1 ||
             Get("MissingCover", "Staffel").GetProperty("Filtered").GetInt32() != 1 ||
-            Get("MissingCover", "").GetProperty("Filtered").GetInt32() != 4)
+            Get("MissingCover", "Film").GetProperty("Filtered").GetInt32() != 2 ||
+            Get("MissingCover", "Videodatei").GetProperty("Filtered").GetInt32() != 0 ||
+            Get("MissingCover", "").GetProperty("Filtered").GetInt32() != 5)
             throw new InvalidOperationException("Poster type filter or report counts include the wrong findings.");
 
         await using var actions = new FindingActions(store, null!, null!, null!, paths, null!, null!, null!, null!, placeholders);
@@ -50,12 +55,16 @@ public static class PosterFilterChecks
         if (!selected.Paths.SequenceEqual([season]) || !selected.UsePlaceholder)
             throw new InvalidOperationException("Explicit selection bypassed the poster type filter.");
 
+        var movies = actions.Prepare(new("Images", true, null, "MissingCover", null, null, Kind: "Film"));
+        if (!movies.Paths.SequenceEqual([movie, looseMovie]) || !movies.UsePlaceholder)
+            throw new InvalidOperationException("Movie poster filter failed to include individually stored films.");
+
         var retry = actions.Prepare(new("Images", true, null, "PlaceholderCover", null, null, Kind: "Serie"));
         if (!retry.Paths.SequenceEqual([existingPlaceholder]))
             throw new InvalidOperationException("Series placeholder retry did not respect the type filter.");
 
         var legacy = JsonSerializer.Deserialize<ActionRequest>("""{"Action":"Images","AllMatching":true} """)!;
-        if (!legacy.UsePlaceholder || actions.Prepare(legacy).Paths.Length != 5)
+        if (!legacy.UsePlaceholder || actions.Prepare(legacy).Paths.Length != 6)
             throw new InvalidOperationException("Existing image action requests lost their previous behavior.");
         SqliteConnection.ClearAllPools();
         Console.WriteLine("Poster type filters and bulk action previews passed.");

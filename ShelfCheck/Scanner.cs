@@ -57,7 +57,7 @@ public sealed partial class Scanner(IEnumerable<string> videoExtensions, Func<st
                     _token.ThrowIfCancellationRequested();
                     _report.Titles++;
                     if (listing.Complete && !HasNamedPoster(listing, video))
-                        Add(Path.Combine(directory.FullName, video), "Videodatei",
+                        Add(Path.Combine(directory.FullName, video), _root.Type == "movies" ? "Film" : "Videodatei",
                             HasNamedPoster(listing, video, placeholder: true) ? "PlaceholderCover" : "MissingCover",
                             HasNamedPoster(listing, video, placeholder: true) ? "ShelfCheck-Platzhalter vorhanden. Echtes Poster kann erneut gesucht werden." : "Dateibezogenes Poster fehlt.");
                 }

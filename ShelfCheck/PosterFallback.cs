@@ -44,7 +44,12 @@ public sealed class PosterFallback(ILibraryManager libraries, IProviderManager p
         }
         if (!usePlaceholder)
             return new(reportPath, "Skipped", "Alle aktiven Posteranbieter geprüft. Kein echtes Poster verfügbar. Platzhalter sind für diesen Lauf deaktiviert.");
-        var kind = item is Season ? PlaceholderKind.Season : PlaceholderKind.Cover;
+        var kind = item switch
+        {
+            Season => PlaceholderKind.Season,
+            Series => PlaceholderKind.Series,
+            _ => PlaceholderKind.Cover
+        };
         var current = item.GetImageInfo(ImageType.Primary, 0);
         if (current is not null && File.Exists(current.Path) && PlaceholderImages.Identify(current.Path) == kind)
         {
@@ -55,9 +60,12 @@ public sealed class PosterFallback(ILibraryManager libraries, IProviderManager p
         await providers.SaveImage(item, image, "image/png", ImageType.Primary, 0, token);
         await item.UpdateToRepositoryAsync(ItemUpdateType.ImageUpdate, CancellationToken.None);
         index.Set(reportPath, true);
-        return new(reportPath, "Placeholder", kind == PlaceholderKind.Season
-            ? "Alle aktiven Posteranbieter geprüft. Kein Staffelposter verfügbar. Separaten Staffelplatzhalter eingesetzt."
-            : "Alle aktiven Posteranbieter geprüft. Kein echtes Cover verfügbar. Platzhaltercover eingesetzt.");
+        return new(reportPath, "Placeholder", kind switch
+        {
+            PlaceholderKind.Season => "Alle aktiven Posteranbieter geprüft. Kein Staffelposter verfügbar. Separaten Staffelplatzhalter eingesetzt.",
+            PlaceholderKind.Series => "Alle aktiven Posteranbieter geprüft. Kein Serienposter verfügbar. Serienplatzhalter eingesetzt.",
+            _ => "Alle aktiven Posteranbieter geprüft. Kein Filmposter verfügbar. Filmplatzhalter eingesetzt."
+        });
     }
 
     private static bool HasRealPoster(BaseItem item)

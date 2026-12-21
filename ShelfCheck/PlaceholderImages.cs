@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace ShelfCheck;
 
-public enum PlaceholderKind { Cover, Season }
+public enum PlaceholderKind { Cover, Season, Series }
 
 public static class PlaceholderImages
 {
@@ -10,7 +10,12 @@ public static class PlaceholderImages
     private static readonly Lazy<Asset[]> Assets = new(() =>
         Enum.GetValues<PlaceholderKind>().Select(kind =>
         {
-            var file = kind == PlaceholderKind.Season ? "season-placeholder.png" : "cover-placeholder.png";
+            var file = kind switch
+            {
+                PlaceholderKind.Season => "season-placeholder.png",
+                PlaceholderKind.Series => "series-placeholder.png",
+                _ => "cover-placeholder.png"
+            };
             using var stream = typeof(PlaceholderImages).Assembly.GetManifestResourceStream("ShelfCheck.Assets." + file)
                 ?? throw new InvalidOperationException("Platzhalterbild fehlt im Plugin-Paket.");
             using var buffer = new MemoryStream();

@@ -112,13 +112,20 @@ try
     var placeholderSeries = Path.Join(placeholderRoot, "Series", "Show");
     Directory.CreateDirectory(placeholderMovie);
     Directory.CreateDirectory(Path.Join(placeholderSeries, "Season 01"));
+    var legacySeries = Path.Combine(placeholderRoot, "Series", "Legacy");
+    Directory.CreateDirectory(legacySeries);
     File.WriteAllText(Path.Join(placeholderMovie, "movie.mkv"), "video");
+    File.WriteAllText(Path.Join(placeholderRoot, "Movies", "Loose.mkv"), "video");
+    File.WriteAllText(Path.Join(placeholderRoot, "Movies", "Missing.mkv"), "video");
     File.WriteAllText(Path.Join(placeholderSeries, "Season 01", "episode.mkv"), "video");
+    File.WriteAllText(Path.Join(legacySeries, "episode.mkv"), "video");
     foreach (var (imagePath, imageKind) in new[]
     {
         (Path.Join(placeholderMovie, "poster.png"), PlaceholderKind.Cover),
-        (Path.Join(placeholderSeries, "poster.png"), PlaceholderKind.Cover),
-        (Path.Join(placeholderSeries, "season01-poster.png"), PlaceholderKind.Season)
+        (Path.Join(placeholderSeries, "poster.png"), PlaceholderKind.Series),
+        (Path.Join(placeholderSeries, "season01-poster.png"), PlaceholderKind.Season),
+        (Path.Join(placeholderRoot, "Movies", "Loose-poster.png"), PlaceholderKind.Cover),
+        (Path.Join(legacySeries, "poster.png"), PlaceholderKind.Cover)
     })
     {
         using (var source = PlaceholderImages.Open(imageKind))
@@ -130,8 +137,11 @@ try
         new("Movies", Path.Join(placeholderRoot, "Movies"), "movies"),
         new("Series", Path.Join(placeholderRoot, "Series"), "tvshows")
     ], new Progress<double>(), CancellationToken.None);
-    if (placeholderReport.Findings.Count(f => f.Code == "PlaceholderCover") != 3 ||
-        placeholderReport.Findings.Any(f => f.Code == "MissingCover"))
+    if (placeholderReport.Findings.Count(f => f.Code == "PlaceholderCover") != 5 ||
+        !placeholderReport.Findings.Any(f => f.Code == "PlaceholderCover" && f.Kind == "Film" && f.Path.EndsWith("Loose.mkv")) ||
+        !placeholderReport.Findings.Any(f => f.Code == "PlaceholderCover" && f.Kind == "Serie" && f.Path == legacySeries) ||
+        placeholderReport.Findings.Single(f => f.Code == "MissingCover") is not { Kind: "Film" } missingMovie ||
+        !missingMovie.Path.EndsWith("Missing.mkv"))
         throw new InvalidOperationException("Placeholders hid a missing-poster retry.");
     var alteredImage = Path.Join(placeholderRoot, "real.png");
     using (var original = PlaceholderImages.Open(PlaceholderKind.Cover))

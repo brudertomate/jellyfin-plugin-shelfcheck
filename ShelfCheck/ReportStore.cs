@@ -48,6 +48,19 @@ public sealed class ReportStore(IApplicationPaths paths)
                     using var stream = File.OpenRead(_file);
                     _current = JsonSerializer.Deserialize<Report>(stream);
                     if (_current?.State == "Running") _current.State = "Interrupted";
+                    if (_current is { } report)
+                    {
+                        var movieRoots = report.Roots.Where(root => root.Type == "movies").ToArray();
+                        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                        for (var i = 0; i < report.Findings.Count; i++)
+                        {
+                            var finding = report.Findings[i];
+                            if (finding.Kind == "Videodatei" && (finding.Code is "MissingCover" or "PlaceholderCover") &&
+                                movieRoots.Any(root => root.Library == finding.Library &&
+                                    string.Equals(Path.TrimEndingDirectorySeparator(root.Path), Path.GetDirectoryName(finding.Path), comparison)))
+                                report.Findings[i] = finding with { Kind = "Film" };
+                        }
+                    }
                 }
 
                 return _current;

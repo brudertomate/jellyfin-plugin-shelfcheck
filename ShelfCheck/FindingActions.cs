@@ -2,6 +2,7 @@ using System.Text.Json;
 using Emby.Naming.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
@@ -396,13 +397,14 @@ public sealed class FindingActions(ReportStore reports, ILibraryManager librarie
             {
                 token.ThrowIfCancellationRequested();
                 item = libraries.FindByPath(file, false);
-                if (item is Video) break;
+                if (item is Video && (plan.Kind != "Film" || item is Movie)) break;
                 item = null;
             }
         }
         if (item is null || item is Folder && item is not MediaBrowser.Controller.Entities.TV.Series && item is not MediaBrowser.Controller.Entities.TV.Season)
             return new(path, "Skipped", "Kein passender Titel in Jellyfin gefunden. Zuerst die Bibliothek einlesen.");
-        if ((plan.Kind == "Serie" && item is not MediaBrowser.Controller.Entities.TV.Series) ||
+        if ((plan.Kind == "Film" && item is not Movie) ||
+            (plan.Kind == "Serie" && item is not MediaBrowser.Controller.Entities.TV.Series) ||
             (plan.Kind == "Staffel" && item is not MediaBrowser.Controller.Entities.TV.Season))
             return new(path, "Skipped", "Jellyfin ordnet den Pfad einem anderen Typ als dem gewählten Posterfilter zu.");
         if (!refreshed.Add(item.Id)) return new(path, "Skipped", "Dieser Jellyfin-Eintrag wurde in diesem Lauf bereits bearbeitet.");
